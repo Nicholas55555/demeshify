@@ -1,0 +1,23 @@
+--- engine-3mf/flatface/rebuild.py	2026-12-10 09:08:05.551771600 -0500
++++ engine-3mf-reopen/flatface/rebuild.py	2026-12-10 09:11:24.104925300 -0500
+@@ -629,8 +629,18 @@
+             # only to within those gaps: the reader works such a face's outline out again within them.
+             slack, widest = stated_gaps(shape)
+             if abs(reopened['volume_mm3'] - metrics['volume_mm3']) > 1e-6 * metrics['volume_mm3'] + slack:
+-                raise ConversionError('the volume changed when the STEP was reopened')
+-            if not np.allclose(reopened['bounds_mm'], metrics['bounds_mm'], rtol=0, atol=1e-6 + widest):
++                # The file is what is delivered. When the reopened solid's volume is the nearer of the two to the STL's,
++                # the solid in memory carried a face whose parameter domain was wrong, though valid to the kernel
++                # (pikatinirail_lang from its 3MF: a ring cylinder whose seam moved to 45 degrees integrated as 72
++                # instead of 159 mm2), and the reader, working the face out again from its edges, got it right. The
++                # reopened solid is then judged as any other: against the STL, sample by sample, below.
++                source_volume = data['stages']['source']['volume_mm3']
++                if not abs(reopened['volume_mm3'] - source_volume) < abs(metrics['volume_mm3'] - source_volume):
++                    raise ConversionError('the volume changed when the STEP was reopened')
++                notes.append(f"The solid in memory measured {metrics['volume_mm3']:.3f} mm3 and the STEP reopens at "
++                             f"{reopened['volume_mm3']:.3f} mm3, nearer the STL's {source_volume:.3f}: the reopened "
++                             'solid is the one judged and kept.')
++            elif not np.allclose(reopened['bounds_mm'], metrics['bounds_mm'], rtol=0, atol=1e-6 + widest):
+                 raise ConversionError('the bounds changed when the STEP was reopened')
+             final_picture = compare(mesh, restored, judged_by, limit, target)
+             final_deviation = max(deviation, deviation_of(final_picture))

@@ -1,0 +1,751 @@
+diff -ruN --strip-trailing-cr -x __pycache__ -x '*.pyc' engine-base/flatface/converter.py engine/flatface/converter.py
+--- engine-base/flatface/converter.py	2026-12-09 22:25:38.837466200 -0500
++++ engine/flatface/converter.py	2026-12-10 04:25:39.770009900 -0500
+@@ -211,7 +211,13 @@
+ 
+     We do NOT merge simply based on adjacent angle; that would allow a gradual
+     bend in a cylinder to collapse into a plane.
++
++    A triangle's normal is trusted only as far as float32 noise in its corners lets it be (noise.Shapes): a sliver
++    whose corners lie within that noise of a plane tilted no more than the angle allows joins, whatever its own
++    normal says, so the same part read from another export groups the same way.
+     """
++    from .noise import Shapes, outline_noise, slack_of
++
+     normals = mesh.face_normals
+     verts = mesh.vertices
+     faces = mesh.faces
+@@ -224,6 +230,8 @@
+         adjacency[int(a)].append(int(b))
+         adjacency[int(b)].append(int(a))
+     cos_limit = math.cos(math.radians(opts.angle_deg))
++    tan_limit = math.tan(math.radians(opts.angle_deg))
++    shapes = Shapes(verts, faces, adjacency=np.asarray(mesh.face_adjacency))
+     visited = np.zeros(len(faces), dtype=bool)
+     groups = []
+     regions = 0
+@@ -233,6 +241,9 @@
+         if visited[seed]:
+             continue
+         visited[seed] = True
++        # The seed's own normal is only this good, if it is fragile. A sliver's is noise: its region then grows by the
++        # distance test alone, which keeps it to what lies within the plane tolerance of the sliver's corners.
++        slack = slack_of(shapes.turn[seed], tan_limit)
+         normal = normals[seed]
+         origin = tri_centers[seed]
+         group = [seed]
+@@ -242,7 +253,8 @@
+             for neighbor in adjacency[current]:
+                 if visited[neighbor]:
+                     continue
+-                if float(normals[neighbor] @ normal) < cos_limit:
++                if (float(normals[neighbor] @ normal) < cos_limit
++                        and not shapes.lies_flat(neighbor, normals[neighbor], normal, tan_limit, slack)):
+                     continue
+                 residuals = np.abs((verts[faces[neighbor]] - origin) @ normal)
+                 if float(np.max(residuals)) > opts.plane_tolerance_mm:
+@@ -256,18 +268,23 @@
+         loops = _region_loops(faces, group)
+         if not loops:
+             continue
+-        # Area-weighted average normal and plane location produce less rounding
+-        # drift than inheriting a possibly tiny seed triangle's frame.
+         ids = np.asarray(group)
+         areas = face_areas[ids]
++        # Area-weighted average normal and plane location produce less rounding
++        # drift than inheriting a possibly tiny seed triangle's frame.
+         n = _unit(np.sum(normals[ids] * areas[:, None], axis=0))
+         center = np.average(tri_centers[ids], weights=areas, axis=0)
++        # How far noise can turn the fitted normal. A region of slivers alone has a direction made of noise; it is
++        # still one face if its corners lie in one plane, as v0.5.16 made it when its normals agreed exactly.
++        fitted_noise = slack_of(outline_noise(shapes, loops, float(areas.sum()), n), tan_limit)
+         distinct = np.unique(faces[ids].ravel())
+         residual = float(np.max(np.abs((verts[distinct] - center) @ n)))
+         if residual > opts.plane_tolerance_mm:
+             continue
+         if float(np.min(normals[ids] @ n)) < cos_limit:
+-            continue
++            if not all(shapes.lies_flat(int(face), normals[face], n, tan_limit, fitted_noise)
++                       for face in ids[normals[ids] @ n < cos_limit]):
++                continue
+         # A connected planar region has one outer loop with positive area.
+         # The kernel checks the resulting face for invalid hole intersections.
+         areas_loops = np.asarray([_loop_area(verts, loop, n, center) for loop in loops])
+diff -ruN --strip-trailing-cr -x __pycache__ -x '*.pyc' engine-base/flatface/noise.py engine/flatface/noise.py
+--- engine-base/flatface/noise.py	1969-12-31 19:00:00.000000000 -0500
++++ engine/flatface/noise.py	2026-12-10 04:25:26.044185100 -0500
+@@ -0,0 +1,198 @@
++"""What float32 input noise can do to a triangle's normal, and flatness tests that do not flip on it.
++
++A binary STL stores each coordinate as a float32: up to half a float32 step off the design. A 3MF printed from those
++values, or the same part exported again, moves it by about one step more, and keeps equal values equal. So a
++coordinate x is good to COORDINATE_STEPS * |x| * 2^-23 (at least 1.5 steps; smooth across powers of two, where the
++step doubles), and a vertex is good to the sum of its coordinates' bounds weighted by a plane's normal, along that
++normal: a face square to an axis near the origin is good to nanometres even on a large part.
++
++A triangle's normal is only as good as its corners: corners off by e turn it by up to 2e/h about its longest edge (h
++its height over that edge) and 2e/L the other way. A sliver with h under a micrometre turns by tenths of a degree from
++nanometres, and comparing its normal with a 0.06 degree line decides nothing. `Shapes.lies_flat` asks instead whether
++the triangle's lean against the reference, part by part, is more than noise can explain, and keeps the plain angle
++test for every triangle that noise cannot turn by half the limit (FRAGILE_SHARE): there real noise cannot carry a pair
++across the line, and a wider line would only move the coin-flip onto curved patches whose facets lean by a little more.
++A normal that agrees exactly with what the stored values fix (an axis-square face; a neighbour's normal to 1e-10) has
++no noise at all.
++"""
++from __future__ import annotations
++
++import math
++
++import numpy as np
++
++COORDINATE_STEPS = 2.0       # each coordinate is good to this times |x| * 2^-23
++NOISE_FLOOR_MM = 1e-12
++NO_DIRECTION_TAN = 0.01      # a triangle or region whose normal noise can turn it further (0.57 degrees) has no
++                             # direction of its own: recognition makes no plane of it and carving no cutting plane
++                             # (a flat face of it is still made when its corners lie in one plane)
++FRAGILE_SHARE = 0.5          # a normal whose noise can turn it by less than this share of the angle limit is taken as
++                             # it is, by the plain angle test
++CORROBORATED_TAN = 1e-10     # two triangles sharing an edge whose normals agree this closely lie in one plane exactly
++
++
++def slack_of(noise, tan_limit):
++    """The share of a normal's noise an angle test should allow: all of it for a fragile normal, none otherwise."""
++    return float(noise) if noise > FRAGILE_SHARE * tan_limit else 0.0
++
++
++def coordinate_noise(vertices):
++    """How far each coordinate of each vertex may be off its design value, (n, 3) in mm."""
++    return np.maximum(NOISE_FLOOR_MM, COORDINATE_STEPS * np.abs(np.asarray(vertices, dtype=float)) * 2.0 ** -23)
++
++
++def square_to_an_axis(points):
++    """True when all the points share one coordinate exactly: a flat square to that axis, its normal exact."""
++    points = np.asarray(points, dtype=float)
++    return bool(len(points) and (points == points[0]).all(axis=0).any())
++
++
++class Shapes:
++    """Per triangle: unit direction of the longest edge, its length L, the height h over it, how far its corners may
++    be off its plane (`noise`, mm), and how far that can turn its normal (`turn`, a tangent), 0 where the normal is
++    exact (`exact`).
++
++    `adjacency` (pairs of triangles sharing an edge, as trimesh's face_adjacency) lets a normal count as exact when a
++    neighbour's agrees with it to CORROBORATED_TAN: independent rounding never makes two normals agree that closely, so
++    they lie in one plane in the stored values, as an extruded or symmetric design puts them, and every export that
++    keeps equal values equal keeps that plane."""
++
++    def __init__(self, vertices, faces, adjacency=None):
++        self.vertices = np.asarray(vertices, dtype=float)
++        self.faces = np.asarray(faces)
++        self.vertex_noise = coordinate_noise(self.vertices)
++        corners = self.vertices[self.faces]
++        edges = np.roll(corners, -1, axis=1) - corners                 # edge k runs from corner k to corner k+1
++        lengths = np.linalg.norm(edges, axis=2)
++        longest = np.argmax(lengths, axis=1)
++        rows = np.arange(len(corners))
++        self.length = lengths[rows, longest]
++        safe = np.where(self.length > 0, self.length, 1.0)
++        self.along = edges[rows, longest] / safe[:, None]
++        cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
++        size = np.linalg.norm(cross, axis=1)
++        unit = np.divide(cross, size[:, None], out=np.zeros_like(cross), where=size[:, None] > 0)
++        self.height = np.where(self.length > 0, size / safe, 0.0)
++        # each corner's bound along the triangle's own normal; the worst corner
++        self.noise = np.einsum('fcj,fj->fc', self.vertex_noise[self.faces], np.abs(unit)).max(axis=1)
++        with np.errstate(divide='ignore', invalid='ignore'):
++            self.turn = np.where(self.height > 0, 2 * self.noise / np.where(self.height > 0, self.height, 1.0), np.inf)
++        # Corners that share one coordinate exactly lie in a plane square to that axis, as the design put them: the
++        # same design value rounds to the same float32 in every export, and the normal is then exactly the axis.
++        self.exact = ((corners[:, 0] == corners[:, 1]) & (corners[:, 1] == corners[:, 2])).any(axis=1) & (self.height > 0)
++        if adjacency is not None and len(adjacency):
++            pairs = np.asarray(adjacency, dtype=int).reshape(-1, 2)
++            first, second = unit[pairs[:, 0]], unit[pairs[:, 1]]
++            agree = ((np.einsum('ij,ij->i', first, second) > 0)
++                     & (np.linalg.norm(np.cross(first, second), axis=1) <= CORROBORATED_TAN)
++                     & (size[pairs[:, 0]] > 0) & (size[pairs[:, 1]] > 0))
++            self.exact[pairs[agree].ravel()] = True
++        self.turn[self.exact] = 0.0
++
++    def excess(self, face, normal, reference, tan_limit=0.0):
++        """Tilt of one triangle against a reference normal, less what noise can explain (a tangent); inf if it faces
++        the other way. A normal that noise cannot turn by FRAGILE_SHARE of `tan_limit` explains nothing."""
++        along = self.along[face]
++        facing = float(normal @ reference)
++        if facing <= 0:
++            return math.inf
++        # Directions in the reference plane: the longest edge as it lies over that plane, and square to it.
++        first = along - float(along @ reference) * reference
++        size = math.sqrt(float(first @ first))
++        if size < 1e-12:                                # the edge stands square to the plane
++            return math.inf
++        first = first / size
++        second = np.array((reference[1] * first[2] - reference[2] * first[1],
++                           reference[2] * first[0] - reference[0] * first[2],
++                           reference[0] * first[1] - reference[1] * first[0]))
++        tilt_along = abs(float(normal @ first)) / facing
++        tilt_across = abs(float(normal @ second)) / facing
++        length, height = self.length[face], self.height[face]
++        if height <= 0:
++            return 0.0                                    # collapsed: it has no direction of its own to disagree with
++        # an exact normal has no noise to discount, and a sturdy one is taken as it is
++        noise = 0.0 if self.exact[face] or self.turn[face] <= FRAGILE_SHARE * tan_limit else 2 * float(self.noise[face])
++        along_left = max(0.0, tilt_along - noise / length)
++        across_left = max(0.0, tilt_across - noise / height)
++        return math.sqrt(along_left * along_left + across_left * across_left)
++
++    def lies_flat(self, face, normal, reference, tan_limit, slack=0.0):
++        """The angle test made safe for slivers: True when the triangle faces the reference's way and its tilt, less
++        what noise can explain, is within the limit (plus `slack`, the reference normal's own noise, from slack_of).
++        For a triangle that is not fragile and a slack of 0 this is the plain angle test."""
++        facing = float(normal @ reference)
++        if facing <= 0:
++            return False
++        # Noise explains at most turn * sqrt(2) of the tilt (2e/h across, 2e/L <= 2e/h along): a tilt beyond that and
++        # the limit needs no closer look (every triangle of a curved surface beside a flat ends here).
++        tilt = math.sqrt(max(0.0, 1.0 - facing * facing)) / facing
++        turn = float(self.turn[face])
++        if tilt > tan_limit + slack + (1.4143 * turn if turn > FRAGILE_SHARE * tan_limit else 0.0):
++            return False
++        return self.excess(face, normal, reference, tan_limit) <= tan_limit + slack
++
++    def points_noise(self, ids, normal):
++        """How far the given vertices may be off a plane with this normal: the worst of them (mm)."""
++        return float((self.vertex_noise[np.asarray(ids, dtype=int)] @ np.abs(np.asarray(normal, dtype=float))).max())
++
++
++def shapes_of(mesh):
++    """The mesh's Shapes, worked out once per mesh object (recognition asks for them region by region)."""
++    cached = getattr(mesh, '_flatface_shapes', None)
++    if cached is None or len(cached.length) != len(mesh.faces):
++        cached = Shapes(np.asarray(mesh.vertices), np.asarray(mesh.faces), adjacency=np.asarray(mesh.face_adjacency))
++        cached.regions = {}                             # region_noise answers by set of triangles
++        mesh._flatface_shapes = cached
++    return cached
++
++
++def outline_noise(shapes, loops, area, normal):
++    """How far noise can turn the area-weighted normal of a flat region: e * P / A, e the outline corners' noise along
++    the normal and P the outline's length (inside the outline, each corner's move adds to one triangle what it takes
++    from the next). Zero for a flat whose outline corners share one coordinate exactly: its normal is that axis."""
++    if area <= 0:
++        return math.inf
++    ids = np.unique(np.concatenate([np.asarray(loop, dtype=int) for loop in loops]))
++    if square_to_an_axis(shapes.vertices[ids]):
++        return 0.0
++    outline = 0.0
++    for loop in loops:
++        points = shapes.vertices[np.asarray(loop, dtype=int)]
++        outline += float(np.linalg.norm(points - np.roll(points, -1, axis=0), axis=1).sum())
++    return shapes.points_noise(ids, normal) * outline / area
++
++
++def region_noise(shapes, ids, area, normal, cache=None):
++    """outline_noise for a set of triangles given by their ids, the outline found from their edges; a triangle alone
++    has its own `turn`. `cache`, a dict, keeps the answer per set of triangles (recognition asks again for regions a
++    later split left as they were)."""
++    ids = np.asarray(ids, dtype=int)
++    if area <= 0 or not len(ids):
++        return math.inf
++    if len(ids) == 1:
++        return float(shapes.turn[ids[0]])
++    key = None
++    if cache is not None:
++        key = np.sort(ids).tobytes()
++        if key in cache:
++            return cache[key]
++    corners = shapes.faces[ids]
++    if len(ids) <= 32:                                  # small regions: plain Python beats NumPy's sorting
++        count = {}
++        for a, b, c in corners.tolist():
++            for edge in ((a, b) if a < b else (b, a), (b, c) if b < c else (c, b), (c, a) if c < a else (a, c)):
++                count[edge] = count.get(edge, 0) + 1
++        outline = np.asarray([edge for edge, seen in count.items() if seen == 1], dtype=int).reshape(-1, 2)
++    else:
++        edges = np.sort(np.stack([corners, np.roll(corners, -1, axis=1)], axis=2).reshape(-1, 2), axis=1)
++        unique, counts = np.unique(edges, axis=0, return_counts=True)
++        outline = unique[counts == 1]
++    rim = np.unique(outline)
++    if not len(rim) or square_to_an_axis(shapes.vertices[rim]):
++        answer = 0.0
++    else:
++        length = float(np.linalg.norm(shapes.vertices[outline[:, 0]] - shapes.vertices[outline[:, 1]], axis=1).sum())
++        answer = shapes.points_noise(rim, normal) * length / area
++    if cache is not None:
++        cache[key] = answer
++    return answer
+diff -ruN --strip-trailing-cr -x __pycache__ -x '*.pyc' engine-base/flatface/rebuild_patches.py engine/flatface/rebuild_patches.py
+--- engine-base/flatface/rebuild_patches.py	2026-12-09 22:25:38.895713600 -0500
++++ engine/flatface/rebuild_patches.py	2026-12-10 09:53:20.929120600 -0500
+@@ -257,6 +257,7 @@
+     its plane and faces its way. Only the outline is traced as _touching_loops does.
+     """
+     from .converter import Options, _loop_area, _region_loops, _Region
++    from .noise import Shapes, outline_noise, slack_of
+ 
+     options = Options()
+     normals, vertices, faces = np.asarray(mesh.face_normals), np.asarray(mesh.vertices, dtype=float), np.asarray(mesh.faces)
+@@ -266,6 +267,8 @@
+         beside[one].append(other)
+         beside[other].append(one)
+     cos_limit = math.cos(math.radians(options.angle_deg))
++    tan_limit = math.tan(math.radians(options.angle_deg))
++    shapes = Shapes(vertices, faces, adjacency=np.asarray(mesh.face_adjacency))   # as the strict grouping's
+     taken = np.zeros(len(faces), dtype=bool)
+     for group in groups:
+         taken[np.asarray(group.face_ids, dtype=int)] = True
+@@ -274,11 +277,14 @@
+         if taken[seed]:
+             continue
+         taken[seed] = True
++        slack = slack_of(shapes.turn[seed], tan_limit)     # as in the strict grouping: a sliver grows by distance
+         normal, origin = normals[seed], centres[seed]
+         members, queue = [seed], [seed]
+         while queue:
+             for neighbour in beside[queue.pop()]:
+-                if (not taken[neighbour] and float(normals[neighbour] @ normal) >= cos_limit
++                if (not taken[neighbour]
++                        and (float(normals[neighbour] @ normal) >= cos_limit
++                             or shapes.lies_flat(neighbour, normals[neighbour], normal, tan_limit, slack))
+                         and float(np.abs((vertices[faces[neighbour]] - origin) @ normal).max()) <= options.plane_tolerance_mm):
+                     taken[neighbour] = True
+                     members.append(neighbour)
+@@ -291,11 +297,16 @@
+         centre = np.average(centres[ids], weights=areas[ids], axis=0)
+         distinct = np.unique(faces[ids].ravel())
+         residual = float(np.abs((vertices[distinct] - centre) @ fitted).max())
+-        if residual > options.plane_tolerance_mm or float((normals[ids] @ fitted).min()) < cos_limit:
++        if residual > options.plane_tolerance_mm:
+             continue
+         loops = _touching_loops(faces, members, table)
+         if not loops:
+             continue
++        fitted_noise = slack_of(outline_noise(shapes, loops, float(areas[ids].sum()), fitted), tan_limit)
++        if float((normals[ids] @ fitted).min()) < cos_limit and not all(
++                shapes.lies_flat(int(face), normals[face], fitted, tan_limit, fitted_noise)
++                for face in ids[normals[ids] @ fitted < cos_limit]):
++            continue
+         sizes = [_loop_area(vertices, loop, fitted, centre) for loop in loops]
+         outer = int(np.argmax(np.abs(sizes)))
+         if sizes[outer] <= 0.0 or any(size >= 0.0 for index, size in enumerate(sizes) if index != outer):
+@@ -3423,6 +3434,40 @@
+         """The same pieces walked the other way."""
+         return [(item, not along, end, start) for item, along, start, end in reversed(parts)]
+ 
++    def mend_turns(parts, face, seam_edge, round_the_tube):
++        """A ring's outline in the order walked, the seam edge's way up and back down among its pieces: where a piece's
++        curve on the face starts a whole turn away from where the piece before it ends, it is moved by that turn.
++
++        A stretch that lies exactly at the seam's angle (a line up the side of a notch, the seam put at the notch's
++        corner) may go on either side of the seam, and run_parts puts it at the side the turns start from; the walk
++        may reach it at the other. pikatinirail_lang from its 3MF had such a line a turn off, and its ring face then
++        held 72 instead of 159 mm2: valid to the kernel, until a reader of the STEP worked the face out again from its
++        edges and found a different solid. With `round_the_tube` (a torus) the turn round the tube is mended too."""
++        count = len(parts)
++        begin = next((index for index, piece in enumerate(parts) if piece[0].IsSame(seam_edge)), None)
++        if begin is None:
++            return 0
++        previous, mended = None, 0
++        for step in range(count):
++            item, along, _, _ = parts[(begin + step) % count]
++            on_seam = item.IsSame(seam_edge)
++            edge = TopoDS.Edge_s(item.Oriented(TopAbs_FORWARD if along else TopAbs_REVERSED)) if on_seam else item
++            curve = BRep_Tool.CurveOnSurface_s(edge, face, 0.0, 0.0)
++            first, last = BRep_Tool.Range_s(edge)
++            start, end = (curve.Value(first), curve.Value(last)) if along else (curve.Value(last), curve.Value(first))
++            if previous is not None and not on_seam:
++                across, round_tube = previous.X() - start.X(), previous.Y() - start.Y()
++                turns = round(across / TWO_PI)
++                tube_turns = round(round_tube / TWO_PI) if round_the_tube else 0
++                if ((turns or tube_turns) and abs(across - turns * TWO_PI) < 1e-7
++                        and abs(round_tube - tube_turns * TWO_PI) < 1e-7):
++                    shift = gp_Vec2d(turns * TWO_PI, tube_turns * TWO_PI)
++                    builder.UpdateEdge(item, curve.Translated(shift), face, BRep_Tool.Tolerance_s(item))
++                    end = gp_Pnt2d(end.X() + shift.X(), end.Y() + shift.Y())
++                    mended += 1
++            previous = end
++        return mended
++
+     def wire_of(parts):
+         wire = TopoDS_Wire()
+         builder.MakeWire(wire)
+@@ -4333,6 +4378,14 @@
+             low, high = along_at(seam_at[lower]), along_at(seam_at[upper])
+             if high - low <= EXACT_MM:
+                 raise _NoBand('the kernel did not accept its face', [band.number])
++
++            def hold_seam_end(key, off):
++                """A seam that ends a hair from its vertex: the vertex's tolerance covers that now, as an oval's ends do,
++                not only once every curved face is made, or the kernel's check of this face finds the vertex off the
++                seam's curve. Its stated gap is raised to the same at the end anyway."""
++                if off > KERNEL_MM:
++                    builder.UpdateVertex(vertex(key), max(BRep_Tool.Tolerance_s(vertex(key)), 1.1 * off))
++
+             seam = turns_of[lower]
+             if abs(turns_of[upper] - seam) > 1e-12:
+                 # across the surface at a slant: the line between its ends in the surface's own coordinates, and in
+@@ -4378,16 +4431,27 @@
+                 builder.UpdateEdge(seam_edge, drawn(TWO_PI), drawn(0.0), face, max(KERNEL_MM, 1.1 * gap))
+                 stated_edges[id(seam_edge)] = gap
+                 for key in (seam_at[lower], seam_at[upper]):
+-                    stated_at[key] = max(stated_at[key], gap, surface.Value(
+-                        *(float(value) for value in ends_uv[0 if key == seam_at[lower] else 1])).Distance(point(place_of(key))))
++                    off = surface.Value(
++                        *(float(value) for value in ends_uv[0 if key == seam_at[lower] else 1])).Distance(point(place_of(key)))
++                    stated_at[key] = max(stated_at[key], gap, off)
+                     stated_by[key].add(band.number)
++                    hold_seam_end(key, off)
+                 wires = [walked[lower] + [(seam_edge, True, seam_at[lower], seam_at[upper])] + walked[upper]
+                          + [(seam_edge, False, seam_at[upper], seam_at[lower])]]
+             else:
+                 if band.kind in ('torus', 'sphere'):   # the seam goes round the tube
+                     outward = math.cos(seam) * band.first + math.sin(seam) * band.second
+-                    seam_edge = round_edge(seam_at[lower], low, seam_at[upper], high,
+-                                           band.origin + middle * band.axis + major * outward, outward, band.axis, minor)
++                    tube_centre = band.origin + middle * band.axis + major * outward
++                    seam_edge = round_edge(seam_at[lower], low, seam_at[upper], high, tube_centre, outward, band.axis, minor)
++                    for key, at in ((seam_at[lower], low), (seam_at[upper], high)):
++                        # The circle round the tube lies on the surface; a vertex of a stretch on straight edges lies a
++                        # hair off it, by what that stretch states (0.19 um on arm's tori, copy v1).
++                        end = tube_centre + minor * (math.cos(at) * outward + math.sin(at) * band.axis)
++                        off = float(np.linalg.norm(end - place_of(key)))
++                        if off > KERNEL_MM:
++                            stated_at[key] = max(stated_at[key], off)
++                            stated_by[key].add(band.number)
++                            hold_seam_end(key, off)
+                     low = 0.0
+                 else:
+                     seam_edge = BRepBuilderAPI_MakeEdge(vertices[seam_at[lower]], vertices[seam_at[upper]]).Edge()
+@@ -4403,6 +4467,7 @@
+                         stated_by[key].add(band.number)
+                 wires = [walked[lower] + [(seam_edge, True, seam_at[lower], seam_at[upper])] + walked[upper]
+                          + [(seam_edge, False, seam_at[upper], seam_at[lower])]]
++            mend_turns(wires[0], face, seam_edge, band.kind == 'torus')
+         for loop in sorted(band.holes):                    # the holes in this face, each with an outline of its own
+             parts = []
+             for run in (run for run in band.runs if run['loop'] == loop):
+diff -ruN --strip-trailing-cr -x __pycache__ -x '*.pyc' engine-base/flatface/rebuild_recognise.py engine/flatface/rebuild_recognise.py
+--- engine-base/flatface/rebuild_recognise.py	2026-12-09 22:25:38.901707300 -0500
++++ engine/flatface/rebuild_recognise.py	2026-12-10 10:17:42.477490100 -0500
+@@ -28,6 +28,9 @@
+ MIN_PATCH_FACES = 8
+ TANGENCY_LIMIT = 0.06           # RMS sine between facet normals and "square to the motion"
+ DOMINANT_AREA_RATIO = 5.0       # a flat this much larger than each gently creased neighbour is a face, not a strip
++NORMAL_NOISE_TAN = 0.25         # a triangle whose normal float32 noise can turn this far (14 degrees: a needle a few
++                                # tenths of a micrometre high) is judged by its corners alone where a test asks its
++                                # normal to agree within 30 degrees
+ 
+ FLAT, CYLINDER, UNNAMED = 0, 1, 2
+ 
+@@ -69,7 +72,14 @@
+ # ------------------------------------------------------------------- flats and cylinders
+ 
+ def planar_regions(mesh):
+-    """Connected groups of coplanar triangles, and the crease angle between neighbouring groups."""
++    """Connected groups of coplanar triangles, and the crease angle between neighbouring groups.
++
++    A triangle's normal counts only as far as float32 noise in its corners lets it (noise.Shapes): a sliver joins a
++    region when its corners lie within that noise of a plane tilted no more than PLANE_ANGLE_DEG, and a region whose
++    normal noise can turn it more than noise.NO_DIRECTION_TAN (slivers on their own) is degenerate: no plane, no
++    creases, its triangles left to what they lie on."""
++    from .noise import shapes_of, slack_of
++
+     # Plain arrays: indexing the mesh's own arrays marks the mesh as possibly changed, and the next mesh
+     # property read (one per region, in _region) then hashes all of it again.
+     normals, faces, vertices = np.asarray(mesh.face_normals), np.asarray(mesh.faces), np.asarray(mesh.vertices)
+@@ -79,17 +89,22 @@
+         adjacency[a].append(b)
+         adjacency[b].append(a)
+     cos_limit = math.cos(math.radians(PLANE_ANGLE_DEG))
++    tan_limit = math.tan(math.radians(PLANE_ANGLE_DEG))
++    shapes = shapes_of(mesh)
+     label = np.full(len(faces), -1)
+     regions = []
+     for seed in np.argsort(-areas):
+         if label[seed] >= 0:
+             continue
+         normal, origin = normals[seed], centers[seed]
+-        members, stack = [int(seed)], [int(seed)]
++        slack = slack_of(shapes.turn[seed], tan_limit)  # the seed's own normal is only this good, if fragile
++        members, stack = [int(seed)], [int(seed)]      # a sliver grows by the distance test alone
+         label[seed] = len(regions)
+         while stack:
+             for neighbor in adjacency[stack.pop()]:
+-                if (label[neighbor] < 0 and normals[neighbor] @ normal >= cos_limit
++                if (label[neighbor] < 0
++                        and (normals[neighbor] @ normal >= cos_limit
++                             or shapes.lies_flat(neighbor, normals[neighbor], normal, tan_limit, slack))
+                         and np.abs((vertices[faces[neighbor]] - origin) @ normal).max() <= PLANE_DISTANCE_MM):
+                     label[neighbor] = len(regions)
+                     members.append(neighbor)
+@@ -99,15 +114,21 @@
+ 
+ 
+ def _region(mesh, ids, cylinder=-1):
++    from .noise import NO_DIRECTION_TAN, region_noise, shapes_of
++
+     weights = mesh.area_faces[ids]
+     fitted = (mesh.face_normals[ids] * weights[:, None]).sum(axis=0)
+     length = float(np.linalg.norm(fitted))
+     flat = length > 0 and weights.sum() > 0
+     centers = mesh.triangles_center[ids]
++    shapes = shapes_of(mesh)
++    # How far noise can turn the fitted normal: a tangent; a region that has no direction of its own is degenerate.
++    noise = region_noise(shapes, ids, float(weights.sum()), fitted / length, shapes.regions) if flat else math.inf
+     return {
+         'faces': ids, 'normal': fitted / length if flat else np.zeros(3),
+         'center': np.average(centers, weights=weights, axis=0) if flat else centers.mean(axis=0),
+-        'vertices': np.unique(np.asarray(mesh.faces)[ids]), 'area': float(weights.sum()), 'degenerate': not flat,
++        'vertices': np.unique(np.asarray(mesh.faces)[ids]), 'area': float(weights.sum()),
++        'degenerate': not flat or noise > NO_DIRECTION_TAN, 'noise': noise,
+         'cylinder': cylinder,
+     }
+ 
+@@ -176,6 +197,12 @@
+         offset = offset - np.outer(offset @ self.axis, self.axis)
+         return np.linalg.norm(offset, axis=1) - self.radius
+ 
++    def turn_between(self, one, two):
++        """The angle two points make about the axis, in radians: how far the surface bends from one to the other."""
++        first, second = one - self.point, two - self.point
++        first, second = first - (first @ self.axis) * self.axis, second - (second @ self.axis) * self.axis
++        return math.atan2(float(np.linalg.norm(cross3(first, second))), float(first @ second))
++
+ 
+ def _fit_cylinder(mesh, regions, members, axis):
+     vertex_ids = np.unique(np.concatenate([regions[m]['vertices'] for m in members]))
+@@ -240,9 +267,11 @@
+     Its normal too, read once here: callers index the mesh's own arrays between one surface and the next,
+     and each later mesh.face_normals would then hash the whole mesh again (see planar_regions).
+     """
++    from .noise import shapes_of
++
+     triangles = mesh.vertices[mesh.faces]
+     return {'centroids': triangles.mean(axis=1), 'midpoints': (triangles + np.roll(triangles, 1, axis=1)) / 2,
+-            'normals': np.asarray(mesh.face_normals)}
++            'normals': np.asarray(mesh.face_normals), 'turn': shapes_of(mesh).turn}
+ 
+ 
+ def faces_on_cylinder(mesh, probe, cylinder, vertex_tol, max_deviation, free):
+@@ -251,7 +280,9 @@
+     candidates = np.flatnonzero(free & on[mesh.faces].all(axis=1))
+     if not len(candidates):
+         return candidates
+-    keep = np.abs(probe['normals'][candidates] @ cylinder.axis) <= math.sin(math.radians(30.0))
++    # A sliver's normal says nothing (noise.Shapes): its corners on the cylinder decide.
++    keep = ((np.abs(probe['normals'][candidates] @ cylinder.axis) <= math.sin(math.radians(30.0)))
++            | (probe['turn'][candidates] > NORMAL_NOISE_TAN))
+     deviation = np.abs(cylinder.radial(probe['centroids'][candidates]))
+     for corner in range(3):
+         deviation = np.maximum(deviation, np.abs(cylinder.radial(probe['midpoints'][candidates, corner])))
+@@ -271,7 +302,18 @@
+     low, high = SOFT_CREASE_DEG
+     seeds = [pair for pair, angle in creases.items() if low < angle < high
+              and all(len(regions[index]['faces']) >= 2 for index in pair)]
+-    seeds.sort(key=lambda pair: -min(regions[pair[0]]['area'], regions[pair[1]]['area']))
++
++    def uneven(pair):
++        smaller, larger = sorted((regions[pair[0]]['area'], regions[pair[1]]['area']))
++        return larger >= DOMINANT_AREA_RATIO * smaller
++
++    # A pair where one region is at least DOMINANT_AREA_RATIO times the other may be a flat face beside a fillet's
++    # strip (as recognise decides below for flats), and then fits a far larger cylinder through the flat. Such pairs
++    # are tried after all even ones, so a fillet takes its strips first: which seed came first used to hang on strip
++    # areas equal to the last digit (Magazine_lock: an R 11.1 cylinder over a 45 degree flat cut both its R 1
++    # fillets short, from the STL but not from its 3MF). A fillet tessellated unevenly still grows across such a
++    # pair: `beside` keeps every gentle crease.
++    seeds.sort(key=lambda pair: (uneven(pair), -min(regions[pair[0]]['area'], regions[pair[1]]['area'])))
+     beside = defaultdict(set)
+     for i, j in seeds:
+         beside[i].add(j)
+@@ -288,8 +330,13 @@
+             continue
+         # Any two strips fit some cylinder exactly, so two prove nothing. Before the costly whole-mesh
+         # pass, require (a) a bend big enough to measure and (b) a third neighbouring strip that agrees.
+-        # This is what keeps engraved lettering from being tried wall by wall.
+-        if cylinder.radius * (1 - math.cos(math.radians(creases[(i, j)]))) < 10 * vertex_tol:
++        # This is what keeps engraved lettering from being tried wall by wall. The bend is the one the cylinder
++        # makes between the two strips, where it is less than the crease between their normals: a strip of a few
++        # triangles a degree off its neighbour fits a cylinder that hardly bends between them at all (Left magazine,
++        # copy v1: a 0.02 mm2 strip 0.98 degrees off a wall, R 225 km, 0.0007 degrees between the two; built, a
++        # cylinder of R 1e9 mm that no STEP file holds).
++        bend = min(math.radians(creases[(i, j)]), cylinder.turn_between(regions[i]['center'], regions[j]['center']))
++        if cylinder.radius * (1 - math.cos(bend)) < 10 * vertex_tol:
+             continue
+         local, frontier = {i, j}, list((beside[i] | beside[j]) - {i, j})
+         while frontier:
+@@ -384,14 +431,34 @@
+     return refined, _creases(mesh, refined, label), strips
+ 
+ 
+-def unique_planes(regions, skip):
++def unique_planes(regions, skip, vertices=None):
+     """One plane per distinct flat, whichever way its faces look. The largest flat defines the plane.
+ 
+     Buckets keep this quick when there are thousands of small flats (engraved lettering).
++
++    A region whose normal float32 noise can turn by half the angle limit (a small flat, a sliver between curves), or
++    far enough to move its offset from the origin by half the distance limit, is matched by what noise cannot change:
++    its normal within the limit plus the fragile normals' noise (noise.slack_of), and its centre's distance from the
++    plane measured along the plane's own normal from the plane's own centre (within the distance limit plus what the
++    plane normal's noise makes of the way between the centres), and with `vertices` (the mesh's) every corner of the
++    region within that of the plane. It goes to the nearest such plane.
+     """
++    from .noise import FRAGILE_SHARE, slack_of
++
+     planes, buckets = [], defaultdict(list)
+     cos_limit = math.cos(math.radians(PLANE_ANGLE_DEG))
++    tan_limit = math.tan(math.radians(PLANE_ANGLE_DEG))
+     nearby = list(itertools.product((-1, 0, 1), repeat=4))
++    around = list(itertools.product((-1, 0, 1), repeat=3))
++    by_direction = defaultdict(list)                   # normal bucket -> plane numbers, for noisy regions
++    store = {'normal': np.empty((256, 3)), 'center': np.empty((256, 3)), 'noise': np.empty(256)}
++
++    def remember(number, normal, centre, noise):
++        if number >= len(store['noise']):
++            for name in store:
++                store[name] = np.concatenate([store[name], np.empty_like(store[name])])
++        store['normal'][number], store['center'][number], store['noise'][number] = normal, centre, noise
++        by_direction[tuple(int(k) for k in np.round(normal / 0.02))].append(number)
+ 
+     def key_of(normal, offset):
+         return (*(int(k) for k in np.round(normal / 0.02)), int(round(offset / 0.05)))
+@@ -405,17 +472,63 @@
+                     return number
+         return None
+ 
++    def noisy_home_of(normal, region):
++        # Every plane whose normal falls in this or a neighbouring bucket (0.02 wide: more than any normal noise
++        # allowed here, which NO_DIRECTION_TAN caps), tested at once; no offset bucket, as the offset from the origin
++        # is what noise moves.
++        centre, noise = region['center'], region['noise']
++        key = tuple(int(k) for k in np.round(normal / 0.02))
++        numbers = [number for delta in around
++                   for number in by_direction.get((key[0] + delta[0], key[1] + delta[1], key[2] + delta[2]), ())]
++        if not numbers:
++            return None
++        numbers = np.asarray(numbers)
++        normals, noises = store['normal'][numbers], store['noise'][numbers]
++        facing = normals @ normal
++        with np.errstate(divide='ignore', invalid='ignore'):
++            tilt = np.sqrt(np.maximum(0.0, 1 - facing * facing)) / facing
++        apart = centre - store['center'][numbers]
++        distance = np.abs(np.einsum('ij,ij->i', normals, apart))
++        # the plane is placed only as well as its normal is known, further out from its own centre
++        reach_out = noises * np.linalg.norm(apart, axis=1)
++        # angles allow for fragile normals only (noise.slack_of)
++        slack = slack_of(noise, tan_limit) + np.where(noises > FRAGILE_SHARE * tan_limit, noises, 0.0)
++        good = (facing > 0) & (tilt <= tan_limit + slack) & (distance <= PLANE_DISTANCE_MM + reach_out)
++        if not good.any():
++            return None
++        # every corner within the distance limit of the plane, as planar_regions asks of its members (a triangle of a
++        # gently curved strip has its centre on a neighbouring strip's plane and its corners micrometres off it)
++        numbers, distance, reach_out = numbers[good], distance[good], reach_out[good]
++        if vertices is not None:
++            corners = vertices[region['vertices']]
++            off = np.abs(np.einsum('mkj,mj->mk', corners[None, :, :] - store['center'][numbers][:, None, :],
++                                   store['normal'][numbers])).max(axis=1)
++            good = off <= PLANE_DISTANCE_MM + reach_out
++            if not good.any():
++                return None
++            numbers, distance = numbers[good], distance[good]
++        return int(numbers[np.argmin(distance)])
++
+     order = sorted((index for index, region in enumerate(regions) if index not in skip and not region['degenerate']),
+                    key=lambda index: -regions[index]['area'])
+     for index in order:
+         region = regions[index]
+         normal, offset = region['normal'], float(region['normal'] @ region['center'])
+-        home = home_of(normal, offset)
+-        if home is None:
+-            home = home_of(-normal, -offset)
++        noise = region.get('noise', 0.0)          # a region made without one (by a caller) is taken as exact
++        if (noise > FRAGILE_SHARE * tan_limit
++                or noise * float(np.linalg.norm(region['center'])) > 0.5 * PLANE_DISTANCE_MM):
++            home = noisy_home_of(normal, region)
++            if home is None:
++                home = noisy_home_of(-normal, region)
++        else:
++            home = home_of(normal, offset)
++            if home is None:
++                home = home_of(-normal, -offset)
+         if home is None:
+             buckets[key_of(normal, offset)].append(len(planes))
+-            planes.append({'normal': normal, 'offset': offset, 'area': region['area'], 'regions': [index]})
++            remember(len(planes), normal, region['center'], noise)
++            planes.append({'normal': normal, 'offset': offset, 'area': region['area'], 'regions': [index],
++                           'center': region['center'], 'noise': noise})
+         else:
+             planes[home]['regions'].append(index)
+     return planes
+@@ -649,7 +762,8 @@
+     deviation = np.abs(surface.distance(centres))
+     for corner in range(3):
+         deviation = np.maximum(deviation, np.abs(surface.distance(probe['midpoints'][candidates, corner])))
+-    agree = np.abs((surface.normals(centres) * probe['normals'][candidates]).sum(axis=1)) >= math.cos(math.radians(30))
++    agree = ((np.abs((surface.normals(centres) * probe['normals'][candidates]).sum(axis=1)) >= math.cos(math.radians(30)))
++             | (probe['turn'][candidates] > NORMAL_NOISE_TAN))         # a sliver's normal says nothing
+     return surface, candidates[(deviation <= max_deviation) & agree]
+ 
+ 
+@@ -713,7 +827,7 @@
+     for region in regions:                 # triangles a cone, sphere or torus took are no longer plane material
+         if region['cylinder'] == -2:
+             region['degenerate'] = True
+-    planes = unique_planes(regions, strips)
++    planes = unique_planes(regions, strips, np.asarray(rest.vertices))
+ 
+     label = [('raw', -1)] * count
+     for number, plane in enumerate(planes):
+diff -ruN --strip-trailing-cr -x __pycache__ -x '*.pyc' engine-base/flatface/rebuild_repair.py engine/flatface/rebuild_repair.py
+--- engine-base/flatface/rebuild_repair.py	2026-12-09 22:25:38.905368100 -0500
++++ engine/flatface/rebuild_repair.py	2026-12-10 03:37:44.440918900 -0500
+@@ -111,7 +111,13 @@
+     cylinders = [found['cylinders'][number] for kind, number in names if kind == 'cylinder']
+     faces = tool_faces(planes, cylinders, centre, reach)
+     faces += [found['revolved'][number].tool_face(reach) for kind, number in names if kind in ('cone', 'sphere', 'torus')]
+-    raw = [face for face in inside if found['label'][face][0] == 'raw' and mesh.area_faces[face] > 0]
++    from .noise import NO_DIRECTION_TAN, shapes_of
++
++    # A sliver's own plane is float32 noise turned by up to degrees (noise.Shapes): it would cut the stock at random.
++    # Its sliver of area lies on whatever the surfaces beside it are, which cut there anyway.
++    turn = shapes_of(mesh).turn
++    raw = [face for face in inside if found['label'][face][0] == 'raw' and mesh.area_faces[face] > 0
++           and turn[face] <= NO_DIRECTION_TAN]
+     stray = []
+     for face in raw:                                   # unrecognised flats: use their own planes if there are few
+         normal, offset = mesh.face_normals[face], float(mesh.face_normals[face] @ mesh.triangles_center[face])
+diff -ruN --strip-trailing-cr -x __pycache__ -x '*.pyc' engine-base/tests/test_noise_stability.py engine/tests/test_noise_stability.py
+--- engine-base/tests/test_noise_stability.py	2026-12-10 03:36:14.710126000 -0500
++++ engine/tests/test_noise_stability.py	2026-12-10 04:25:52.892529300 -0500
+@@ -13,7 +13,7 @@
+ import numpy as np  # noqa: E402
+ import trimesh  # noqa: E402
+ 
+-noise = None
++from flatface import noise  # noqa: E402
+ from flatface import rebuild_recognise as rr  # noqa: E402
+ from flatface.converter import Options, _face_normals_and_groups  # noqa: E402
+ 
+@@ -105,10 +105,19 @@
+ 
+ 
+ class NoiseModel(unittest.TestCase):
+-    def test_noise_is_smooth_in_the_largest_coordinate(self):
+-        below = noise.noise_mm(np.array([[127.99999, 0, 0]]))
+-        above = noise.noise_mm(np.array([[128.00001, 0, 0]]))
++    def test_noise_is_smooth_across_powers_of_two_and_covers_the_rounding(self):
++        below = noise.coordinate_noise(np.array([[127.99999, 0, 0]]))[0, 0]
++        above = noise.coordinate_noise(np.array([[128.00001, 0, 0]]))[0, 0]
+         self.assertAlmostEqual(below / above, 1.0, places=5)
++        for value in (0.37, 1.0, 9.5, 63.99, 64.0, 100.0, 150.0, 255.9):
++            step = noise.float32_spacing(value) if hasattr(noise, 'float32_spacing') else 2.0 ** (math.floor(math.log2(value)) - 23)
++            self.assertGreaterEqual(noise.coordinate_noise(np.array([[value, 0, 0]]))[0, 0], 1.5 * step)
++
++    def test_a_face_square_to_an_axis_near_the_origin_is_quiet_on_a_large_part(self):
++        # a triangle in z = 2 near the origin, on a part reaching 150 mm in x elsewhere: its noise along z is tiny
++        vertices = np.array([[1.0, 1.0, 2.0], [1.3, 1.0, 2.0001], [1.0, 1.2, 2.0], [150.0, 0, 0]])
++        shapes = noise.Shapes(vertices, np.array([[0, 1, 2]]))
++        self.assertLess(float(shapes.noise[0]), 2e-6)
+ 
+     def test_exact_axis_triangles_have_exact_normals(self):
+         vertices = np.array([[100.0, 0, 5], [109.0, 0, 5], [100.0, 0.0027, 5]])

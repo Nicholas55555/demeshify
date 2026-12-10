@@ -1,0 +1,509 @@
+--- a/flatface/rebuild_patches.py
++++ b/flatface/rebuild_patches.py
+@@ -79,6 +79,7 @@
+ from __future__ import annotations
+ 
+ import math
++import os
+ from collections import Counter, defaultdict
+ 
+ import numpy as np
+@@ -139,6 +140,7 @@
+ SPINDLE_MIN_RING = 0.9          # ... and only when its ring is at least this share of its tube (a fillet turning a corner a
+                                 # little tighter than its own radius; a fatter one strayed 0.12 mm from Magazine_body's STL)
+ TWO_PI = 2 * math.pi
++_CHECK_REUSE = os.environ.get('FLATFACE_CHECK_REUSE') == '1'   # tests: work out every reused result again and compare
+ _DEBUG_REJECTED = None          # a list to collect curved faces the kernel's check rejects (diagnostics only)
+ _DEBUG_SPARED = None            # a list to collect the small flat faces spared at a corner (diagnostics only)
+ 
+@@ -466,12 +468,16 @@
+     return flats
+ 
+ 
+-def _place(original, flats, users, size, frozen, pinned):
++def _place(original, flats, users, size, frozen, pinned, memo=None):
+     """Move rim vertices onto the planes they belong to, larger faces first.
+ 
+     `users` maps a vertex to the flat regions with it on their outline. `pinned` vertices already
+     have their place (a corner of a cylinder or cone). Returns (points, missed) where `missed`
+     lists (flat, vertex) for every vertex that is not on that flat's plane.
++
++    `memo`, a dictionary kept for one drawing, holds what each vertex came to, keyed by everything that decides it:
++    its place before the move, whether it is pinned or frozen, its feature size, and the planes of the flat faces on
++    it in the order they are taken. A vertex whose key is there again goes where it went then.
+     """
+     points = original.copy()
+     for vertex, position in pinned.items():
+@@ -480,6 +486,18 @@
+     for vertex, ids in users.items():
+         ids = sorted(ids, key=lambda index: -flats[index].area)
+         point = points[vertex]
++        key = None
++        if memo is not None:
++            key = (vertex, point.tobytes(), vertex in pinned, bool(frozen[vertex]), float(size[vertex]),
++                   tuple((flats[index].normal.tobytes(), flats[index].origin.tobytes()) for index in ids))
++            known = memo.get(key)
++            if known is not None and not _CHECK_REUSE:
++                placed, misses = known
++                if placed is not None:
++                    points[vertex] = placed
++                missed.extend((ids[position], vertex) for position in misses)
++                continue
++        moved = False
+         rows = np.asarray([flats[index].normal for index in ids])
+         wanted = np.asarray([flats[index].normal @ (flats[index].origin - point) for index in ids])
+         move = np.zeros(3)
+@@ -503,10 +521,25 @@
+                 if np.linalg.norm(shared) <= limit and np.abs(rows @ shared - wanted).max() <= EXACT_MM:
+                     move = shared
+             points[vertex] = point + move
+-        for index, gap in zip(ids, np.abs(rows @ move - wanted)):
+-            if gap > EXACT_MM:
+-                missed.append((index, vertex))
++            moved = True
++        misses = [position for position, gap in enumerate(np.abs(rows @ move - wanted)) if gap > EXACT_MM]
++        missed.extend((ids[position], vertex) for position in misses)
++        if key is not None:
++            entry = (points[vertex].copy() if moved else None, misses)
++            if _CHECK_REUSE and key in memo:
++                _same_reused(memo[key], entry, 'a vertex place')
++            memo[key] = entry
+     return points, missed
++
++
++def _same_reused(kept, fresh, what):
++    """FLATFACE_CHECK_REUSE: a reused result must be the one worked out again, bit for bit."""
++    if repr(kept) != repr(fresh) or any(
++            isinstance(a, np.ndarray) and a.tobytes() != b.tobytes() for a, b in zip(kept, fresh)):
++        import sys
++        message = f'reused {what} differs from the one worked out again: {kept!r} != {fresh!r}'
++        sys.stderr.write('FLATFACE_CHECK_REUSE: ' + message[:2000] + '\n')   # a tier that fails falls back quietly
++        raise AssertionError(message)
+ 
+ 
+ # ------------------------------------------------------------- cylinders and cones
+@@ -1238,6 +1271,111 @@
+     return runs
+ 
+ 
++def _surface_key(surface):
++    """What an outline reads of a surface, as plain values: its kind, axis, point, radius and numbers."""
++    return (type(surface).__name__, getattr(surface, 'kind', None),
++            np.asarray(surface.axis, dtype=float).tobytes(), np.asarray(surface.point, dtype=float).tobytes(),
++            getattr(surface, 'radius', None), tuple(getattr(surface, 'numbers', ()) or ()))
++
++
++def _outline_key(memo, candidate, mesh, owner, flats, table, others, switches):
++    """The key _outline_reused keeps an outline under, and the regions' numbers now: (key, slots, numbers), or None
++    where an outline is not kept (a rolling-ball fillet or a patch beside one, an outline that is not a set of simple
++    loops)."""
++    from .converter import _region_loops
++
++    kind, surface, ids = candidate
++    if kind == 'pipe':
++        return None
++    loops_of = memo.setdefault('loops', {})
++    triangles = (ids.dtype.str, ids.shape, ids.tobytes())
++    if triangles not in loops_of:
++        loops_of[triangles] = _region_loops(mesh.faces, ids.tolist())
++    loops = loops_of[triangles]
++    if not loops:
++        return None
++    count, slots, regions, rows = len(flats), {}, [], []
++    for loop in loops:
++        size, row = len(loop), []
++        for k in range(size):
++            region = int(owner[table[(loop[(k + 1) % size], loop[k])]])
++            if region < 0:
++                row.append(-1)
++                continue
++            slot = slots.get(region)
++            if slot is None:
++                if region < count:
++                    flat = flats[region]
++                    what = ('flat', flat.normal.tobytes(), flat.origin.tobytes(), len(flat.faces), tuple(sorted(flat.touches)))
++                else:
++                    beside_kind, beside_surface, _ = others[region - count]
++                    if beside_kind == 'pipe':
++                        return None
++                    what = ('curved', beside_kind, _surface_key(beside_surface))
++                slot = slots[region] = len(regions)
++                regions.append(what)
++            row.append(slot)
++        rows.append(tuple(row))
++    plain, ends, curves, whole, loose, meshed, thin = switches
++    key = (kind, _surface_key(surface), triangles, plain, ends, curves, whole, loose,
++           tuple(sorted(meshed.items())) if meshed else (), thin, tuple(rows), tuple(regions))
++    numbers = [None] * len(regions)                   # slot -> the region's number now
++    for region, slot in slots.items():
++        numbers[slot] = region
++    return key, slots, numbers
++
++
++def _outline_reused(memo, candidate, mesh, original, owner, flats, table, others, *switches):
++    """_outline, kept for one drawing: an outline is worked out again only when something it reads has changed.
++
++    An outline reads the patch (its kind, surface and triangles), the switches it is drawn with, and across each edge
++    of its outline the region there: facets, a flat face (its plane, how many triangles it has, where its outline
++    touches itself) or a curved patch (its kind and surface). The key holds those by what they are, not by their
++    numbers, which change whenever a patch numbered before them is cut or dropped: the outline kept is given the
++    numbers the regions have now. A patch beside a rolling-ball fillet is worked out every time.
++    """
++    import copy
++
++    if memo is None:
++        return _outline(candidate, mesh, original, owner, flats, table, others, *switches)
++    try:
++        prepared = _outline_key(memo, candidate, mesh, owner, flats, table, others, switches)
++    except Exception:                                 # the reuse is only a shortcut: anything odd goes the usual way
++        prepared = None
++    if prepared is None:
++        return _outline(candidate, mesh, original, owner, flats, table, others, *switches)
++    key, slots, numbers = prepared
++
++    def renumbered(runs, mapping):
++        out = copy.deepcopy(runs)
++        for run in out:
++            for field in ('other', 'beyond'):
++                if run.get(field, -1) >= 0:
++                    run[field] = mapping[run[field]]
++        return out
++
++    known = memo.get(key)
++    if known is not None and not _CHECK_REUSE:
++        checkpoint()
++        if known[0] == 'raise':
++            raise _NoBand(known[1], copy.deepcopy(known[2]), copy.deepcopy(known[3]))
++        return renumbered(known[1], numbers)
++    try:
++        runs = _outline(candidate, mesh, original, owner, flats, table, others, *switches)
++    except _NoBand as exc:
++        entry = ('raise', str(exc), copy.deepcopy(exc.numbers), copy.deepcopy(exc.detail))
++        if _CHECK_REUSE and known is not None:
++            _same_reused(known, entry, 'an outline that cannot be drawn')
++        memo[key] = entry
++        raise
++    if all(run.get(field, -1) < 0 or run[field] in slots for run in runs for field in ('other', 'beyond')):
++        entry = ('runs', renumbered(runs, slots))
++        if _CHECK_REUSE and known is not None:
++            _same_reused(known, entry, 'an outline')
++        memo[key] = entry
++    return runs
++
++
+ def _pipe_outline(candidate, loops, owner, flats, table, others, whole, loose=False):
+     """The outline of a rolling-ball fillet (see rebuild_pipes): where it touches one of its two cylinders a run of kind
+     'spring', the exact curve of contact; everything else on straight edges (kind 'mesh'). Only drawn whole."""
+@@ -2793,6 +2931,8 @@
+         self.thick = set()                             # patches that close every end on facets with a thin face, as before
+         self.sparing = {}                              # a patch -> Counter of the corners it drew on straight edges for small flat faces
+         self.unspared = set()                          # patches that gave those back: there, the small flat faces give up triangles
++        self.placed = {}                               # for _place: what a vertex came to, by everything that decides it
++        self.outlined = {}                             # for _outline_reused: outlines by everything they read
+         self._faces = mesh.faces
+         self._points = np.asarray(mesh.vertices, dtype=float)
+         self._incident = None
+@@ -3051,11 +3191,12 @@
+         outlines, others = {}, [candidates[number] for number in live]
+         for number in live:
+             try:
+-                outlines[number] = _outline(candidates[number], mesh, original, owner, flats, table, others,
+-                                            not state.slanted or number in state.plain,
+-                                            state.ends and number not in state.blunt, state.crossing,
+-                                            state.may_be_whole(number), state.may_be_whole(number) and number in state.loose,
+-                                            dict(state.meshed.get(number, {})), number not in state.thick)
++                outlines[number] = _outline_reused(state.outlined, candidates[number], mesh, original, owner, flats,
++                                                   table, others, not state.slanted or number in state.plain,
++                                                   state.ends and number not in state.blunt, state.crossing,
++                                                   state.may_be_whole(number),
++                                                   state.may_be_whole(number) and number in state.loose,
++                                                   dict(state.meshed.get(number, {})), number not in state.thick)
+             except _NoBand as exc:
+                 corner = state.corners.pop(number, None)
+                 if corner is not None and state.cut_back(number, *corner):
+@@ -3216,7 +3357,7 @@
+             continue
+         bands = [by_number[number] for number in live]
+         _settle_pipe_corners(bands, len(flats), pinned, loci, original, size)
+-        points, missed = _place(original, flats, users, size, state.frozen, pinned)
++        points, missed = _place(original, flats, users, size, state.frozen, pinned, state.placed)
+         # a triangle that stays must not be turned over or flattened by the moves
+         loose = np.flatnonzero(owner < 0)
+         before, after = original[faces[loose]], points[faces[loose]]
+@@ -4714,6 +4855,7 @@
+     table = _directed(mesh.faces)
+     across = _across(mesh.faces, table)
+     problems = []
++    prepared = None                                   # what a tier worked out before it found it had nothing to draw
+     # Each tier is what the one before it built before it could do more: if a tier fails outright, the solid is the
+     # one the tier after it gives. The second is the solid as it was before surfaces were drawn whole on the straight
+     # edges of what lies beyond, the third as it was before surfaces could end on facets.
+@@ -4730,23 +4872,32 @@
+         checkpoint()
+         found_pipes = 0
+         try:
+-            groups = _face_normals_and_groups(mesh, Options(max_triangles=10**9, max_faces=10**9))[0] if with_flats else []
+-            if with_ends:                             # also the flat regions whose outline touches itself at a vertex
+-                groups = groups + _more_flat_groups(mesh, groups, table)
+-            planes = _regularise(mesh, groups)
+-            named, search_failed = [], None
+-            if with_blends:
+-                try:
+-                    named = name_blends(mesh, found, across, groups, max_deviation)
+-                except Exception as exc:              # the search is an extra: without it the solid is what recognition alone gives
+-                    search_failed = str(exc) or type(exc).__name__
+-            strays = []                               # what cylinders and cones took in of the triangles beside them
+-            candidates = _candidates(found, across, named, mesh if with_blends else None, with_blends,
+-                                     groups if with_ends else None, max_deviation, strays) if with_curved else []
++            setup = (with_flats, with_curved, with_blends, with_ends)
++            if prepared is not None and prepared[0] == setup:
++                # The tier before found no rolling-ball fillets and stopped before drawing anything: it asked for the
++                # same as this one, and what it worked out is untouched. It is used again rather than worked out twice.
++                groups, planes, named, search_failed, strays, candidates = prepared[1]
++            else:
++                groups = _face_normals_and_groups(mesh, Options(max_triangles=10**9, max_faces=10**9))[0] if with_flats else []
++                if with_ends:                         # also the flat regions whose outline touches itself at a vertex
++                    groups = groups + _more_flat_groups(mesh, groups, table)
++                planes = _regularise(mesh, groups)
++                named, search_failed = [], None
++                if with_blends:
++                    try:
++                        named = name_blends(mesh, found, across, groups, max_deviation)
++                    except Exception as exc:          # the search is an extra: without it the solid is what recognition alone gives
++                        search_failed = str(exc) or type(exc).__name__
++                strays = []                           # what cylinders and cones took in of the triangles beside them
++                candidates = _candidates(found, across, named, mesh if with_blends else None, with_blends,
++                                         groups if with_ends else None, max_deviation, strays) if with_curved else []
++            prepared = None
+             if pipes:
++                ready = (groups, planes, named, search_failed, strays, candidates)
+                 candidates, found_pipes = find_pipes(candidates, mesh, across,
+                                                      {id(surface) for surface in list(found['cylinders']) + list(found['revolved'])})
+                 if not found_pipes:
++                    prepared = (setup, ready)         # find_pipes found nothing and changed nothing
+                     continue                          # nothing to draw so: the tier as before
+             state = _State(mesh, groups)
+             state.slanted, state.ends, state.crossing, state.whole = with_blends, with_ends, with_ends, whole
+--- a/flatface/rebuild_kernel.py
++++ b/flatface/rebuild_kernel.py
+@@ -16,10 +16,47 @@
+ from . import native
+ 
+ 
++# --------------------------------------------------------------------- the mesh
++
++class unchanging:
++    """While a rebuild works on a mesh it does not change it. trimesh, though, checks a mesh's data (it hashes the
++    arrays) every time it hands out a cached property such as faces or face_normals: inside this block that check is
++    put off, and the cached values are handed out as they are. With FLATFACE_CHECK_REUSE=1 the block makes sure,
++    when it ends, that the mesh's data is what it was."""
++
++    def __init__(self, mesh):
++        cache = getattr(mesh, '_cache', None)
++        self.cache = cache if cache is not None and hasattr(cache, '__enter__') else None
++        self.mesh, self.before = mesh, None
++
++    def __enter__(self):
++        import os
++
++        if self.cache is not None:
++            if os.environ.get('FLATFACE_CHECK_REUSE') == '1':
++                self.before = hash(self.mesh._data)
++            self.cache.__enter__()
++        return self.mesh
++
++    def __exit__(self, *exc):
++        if self.cache is not None:
++            self.cache.__exit__(*exc)
++            if self.before is not None and hash(self.mesh._data) != self.before:
++                raise AssertionError('the mesh changed while its cached properties were trusted')
++        return False
++
++
+ # --------------------------------------------------------------------- occupancy
+ 
+ def winding_number(triangles, points):
+-    """Generalised winding number: about 1 inside the solid, about 0 outside. No grid involved."""
++    """Generalised winding number: about 1 inside the solid, about 0 outside. No grid involved.
++
++    With the compiled kernels the points are worked out there, side by side, each in this function's own order of
++    operations (native/src/winding.rs), so the numbers are the same to the last bit."""
++    kernels = native.kernels
++    if kernels is not None and hasattr(kernels, 'winding_numbers') and len(points):
++        return kernels.winding_numbers(np.ascontiguousarray(triangles, dtype=float),
++                                       np.ascontiguousarray(np.asarray(points, dtype=float).reshape(-1, 3)))
+     out = np.empty(len(points))
+     for index, point in enumerate(points):
+         a, b, c = (triangles[:, k] - point for k in range(3))
+--- a/flatface/rebuild.py
++++ b/flatface/rebuild.py
+@@ -890,7 +890,10 @@
+         else:
+             helper = _start_helper(data, mesh, found, options)
+             try:
+-                status, step = _build(data, mesh, found, axis, options, source_path, helper)
++                from .rebuild_kernel import unchanging
++
++                with unchanging(mesh):                # the mesh does not change: trimesh need not check it each time
++                    status, step = _build(data, mesh, found, axis, options, source_path, helper)
+             finally:
+                 _stop_helper(data, helper, 'stopped when the rebuild ended')
+         if _hash(source_path) != data['source']['sha256']:
+--- a/flatface/rebuild_helper.py
++++ b/flatface/rebuild_helper.py
+@@ -122,7 +122,10 @@
+         mesh = trimesh.Trimesh(vertices=task['vertices'], faces=task['faces'], process=False)
+         named = {}
+         try:
+-            shape, facts = build_on_mesh(mesh, task['found'], task['max_deviation'], named)
++            from .rebuild_kernel import unchanging
++
++            with unchanging(mesh):                    # the mesh does not change: trimesh need not check it each time
++                shape, facts = build_on_mesh(mesh, task['found'], task['max_deviation'], named)
+         except LeftAlone as exc:
+             status = {'status': 'left_alone', 'reason': str(exc) or type(exc).__name__}
+         else:
+--- a/native/src/lib.rs
++++ b/native/src/lib.rs
+@@ -9,8 +9,9 @@
+ mod fits;
+ mod linalg;
+ mod loops;
++mod winding;
+ 
+-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray2};
++use numpy::{IntoPyArray, PyArray1, PyReadonlyArray2, PyReadonlyArray3};
+ use pyo3::exceptions::{PyIndexError, PyValueError};
+ use pyo3::prelude::*;
+ use rayon::prelude::*;
+@@ -139,6 +140,36 @@
+     loops::region_loops(&view, &ids).map_err(|id| PyIndexError::new_err(format!("no triangle {id}")))
+ }
+ 
++/// rebuild_kernel.winding_number, bit for bit: the generalised winding number of each point with respect to an
++/// (n, 3, 3) array of triangles (about 1 inside the solid, about 0 outside). The points are worked out side by
++/// side; each one in NumPy's own order of operations (see winding.rs).
++#[pyfunction]
++fn winding_numbers<'py>(
++    py: Python<'py>,
++    triangles: PyReadonlyArray3<'py, f64>,
++    points: PyReadonlyArray2<'py, f64>,
++) -> PyResult<Bound<'py, PyArray1<f64>>> {
++    let view = triangles.as_array();
++    let shape = view.shape();
++    if shape[1] != 3 || shape[2] != 3 {
++        return Err(PyValueError::new_err(format!("expected (n, 3, 3) triangles, got {:?}", shape)));
++    }
++    let corners: Vec<[[f64; 3]; 3]> = view
++        .outer_iter()
++        .map(|t| {
++            [
++                [t[[0, 0]], t[[0, 1]], t[[0, 2]]],
++                [t[[1, 0]], t[[1, 1]], t[[1, 2]]],
++                [t[[2, 0]], t[[2, 1]], t[[2, 2]]],
++            ]
++        })
++        .collect();
++    let places = points3(&points)?;
++    let numbers: Vec<f64> =
++        py.detach(|| places.par_iter().map(|point| winding::winding_number(&corners, point)).collect());
++    Ok(numbers.into_pyarray(py))
++}
++
+ /// Threads rayon uses for parallel kernels in this process.
+ #[pyfunction]
+ fn threads() -> usize {
+@@ -160,6 +191,7 @@
+     module.add_function(wrap_pyfunction!(fit_circle, module)?)?;
+     module.add_function(wrap_pyfunction!(refine_cylinder, module)?)?;
+     module.add_function(wrap_pyfunction!(region_loops, module)?)?;
++    module.add_function(wrap_pyfunction!(winding_numbers, module)?)?;
+     module.add_function(wrap_pyfunction!(threads, module)?)?;
+     module.add_function(wrap_pyfunction!(set_threads, module)?)?;
+     module.add_class::<Surface>()?;
+--- /dev/null
++++ b/native/src/winding.rs
+@@ -0,0 +1,83 @@
++//! The generalised winding number of points with respect to a triangle mesh, as rebuild_kernel.winding_number
++//! works it out in NumPy, bit for bit.
++//!
++//! Each step repeats the order of operations NumPy uses (on x86-64 with NumPy 2.x), found by checking every step:
++//! - a, b, c: each corner less the point;
++//! - the length of a vector, as np.linalg.norm(v, axis=1): sqrt((x*x + y*y) + z*z);
++//! - the cross product, as np.cross: b1*c2 - b2*c1, b2*c0 - b0*c2, b0*c1 - b1*c0;
++//! - a dot product, as np.einsum('ij,ij->i'): ((0 + x0*y0) + x2*y2) + (0 + x1*y1) (its two-lane loop);
++//! - the angle, as np.arctan2: the C library's atan2;
++//! - the sum over the triangles, as ndarray.sum(): NumPy's pairwise sum (eight running sums, blocks of 128);
++//! - divided by 2*pi.
++//! Rust neither fuses a multiply and an add nor reorders floating point, so the order written here is the order
++//! computed.
++
++type V3 = [f64; 3];
++
++#[inline(always)]
++fn sub(p: &V3, q: &V3) -> V3 {
++    [p[0] - q[0], p[1] - q[1], p[2] - q[2]]
++}
++
++#[inline(always)]
++fn length(v: &V3) -> f64 {
++    ((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]).sqrt()
++}
++
++#[inline(always)]
++fn cross(b: &V3, c: &V3) -> V3 {
++    [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]]
++}
++
++#[inline(always)]
++fn dot(x: &V3, y: &V3) -> f64 {
++    // einsum's two running sums start at +0.0: the first element goes into one, the second into the other, the
++    // third into the first again, and the two are added. Starting at +0.0 matters only for zeros: 0.0 + -0.0 = 0.0.
++    ((0.0 + x[0] * y[0]) + x[2] * y[2]) + (0.0 + x[1] * y[1])
++}
++
++/// NumPy's pairwise sum of float64 (numpy/_core/src/umath/loops_utils.h.src, DOUBLE_pairwise_sum).
++fn pairwise_sum(a: &[f64]) -> f64 {
++    let n = a.len();
++    if n < 8 {
++        let mut res = 0.0;
++        for value in a {
++            res += *value;
++        }
++        res
++    } else if n <= 128 {
++        let mut r = [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]];
++        let mut i = 8;
++        while i < n - (n % 8) {
++            for j in 0..8 {
++                r[j] += a[i + j];
++            }
++            i += 8;
++        }
++        let mut res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
++        while i < n {
++            res += a[i];
++            i += 1;
++        }
++        res
++    } else {
++        let mut n2 = n / 2;
++        n2 -= n2 % 8;
++        pairwise_sum(&a[..n2]) + pairwise_sum(&a[n2..])
++    }
++}
++
++/// The winding number of one point: about 1 inside, about 0 outside.
++pub fn winding_number(triangles: &[[V3; 3]], point: &V3) -> f64 {
++    let mut angles = Vec::with_capacity(triangles.len());
++    for triangle in triangles {
++        let a = sub(&triangle[0], point);
++        let b = sub(&triangle[1], point);
++        let c = sub(&triangle[2], point);
++        let (la, lb, lc) = (length(&a), length(&b), length(&c));
++        let numerator = dot(&a, &cross(&b, &c));
++        let denominator = la * lb * lc + dot(&a, &b) * lc + dot(&b, &c) * la + dot(&c, &a) * lb;
++        angles.push(numerator.atan2(denominator));
++    }
++    pairwise_sum(&angles) / (2.0 * std::f64::consts::PI)
++}

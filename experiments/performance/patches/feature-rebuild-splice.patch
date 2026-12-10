@@ -1,0 +1,65 @@
+--- a/feature-rebuild/splice.py
++++ b/feature-rebuild/splice.py
+@@ -10,6 +10,7 @@
+ from __future__ import annotations
+ 
+ import json
++import os
+ import sys
+ import time
+ 
+@@ -23,6 +24,25 @@
+ from sharp import unify  # noqa: E402
+ 
+ FUZZY = 1e-3
++
++
++ONCE = os.environ.get('FEATURE_SPLICE_ONCE', '1') != '0'   # each boolean built once (the two-shape constructor builds)
++
++
++def _boolean(cls, a, b):
++    """cls(a, b) with the fuzzy value. The two-shape constructor builds at once, so setting the fuzzy value after it
++    and building again did the work twice; here it is built once (ONCE), else as before."""
++    if not ONCE:
++        op = cls(a, b)
++        op.SetFuzzyValue(FUZZY)
++        op.Build()
++        return op
++    op = cls()
++    op.SetArguments(fl.shape_list([a]))
++    op.SetTools(fl.shape_list([b]))
++    op.SetFuzzyValue(FUZZY)
++    op.Build()
++    return op
+ 
+ 
+ def boxes_around(points, cell, pad):
+@@ -109,9 +129,7 @@
+     for A_, B_ in ((v516_solids, feat_solids), (feat_solids, v516_solids)):
+         for a_ in A_:
+             for b_ in B_:
+-                cut = BRepAlgoAPI_Cut(a_, b_)
+-                cut.SetFuzzyValue(FUZZY)
+-                cut.Build()
++                cut = _boolean(BRepAlgoAPI_Cut, a_, b_)
+                 if not cut.IsDone():
+                     continue
+                 for blob in fl.items(cut.Shape(), fl.TopAbs_SOLID):
+@@ -151,15 +169,11 @@
+             shape, pieces = body, []
+             for lo, hi in mine:
+                 box = BRepPrimAPI_MakeBox(gp_Pnt(*map(float, lo)), gp_Pnt(*map(float, hi))).Solid()
+-                cut = BRepAlgoAPI_Cut(shape, box)
+-                cut.SetFuzzyValue(FUZZY)
+-                cut.Build()
++                cut = _boolean(BRepAlgoAPI_Cut, shape, box)
+                 if not cut.IsDone():
+                     return None, used, 'cut failed'
+                 shape = cut.Shape()
+-                com = BRepAlgoAPI_Common(ref, box)
+-                com.SetFuzzyValue(FUZZY)
+-                com.Build()
++                com = _boolean(BRepAlgoAPI_Common, ref, box)
+                 if com.IsDone():
+                     pieces.append(com.Shape())
+             fuse = BRepAlgoAPI_Fuse()

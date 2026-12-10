@@ -1,0 +1,55 @@
+Demeshify | Third-party notices
+
+This application makes use of Open CASCADE Technology (OCCT), copyright
+Open CASCADE SAS and its contributors, version 7.9.3. It is distributed
+under GNU LGPL v2.1 with the Open CASCADE exception. The license and exception
+are in licenses/. The corresponding upstream source, the OCP wheel build
+recipe and its OCCT patches and Windows build steps are in licenses/sources/.
+OCCT libraries are dynamically linked and provided as separate DLLs.
+https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V7_9_3
+https://github.com/CadQuery/ocp-build-system/actions/runs/26562365113
+
+CadQuery is Apache-2.0. OCP is Apache-2.0. The OCP wheel contains separate
+OCCT and codec DLLs, including FreeImage 3.18.0. FreeImage is provided
+under FreeImage Public License 1.0. Original FreeImage source and the
+conda-forge packaging recipe with patches are in licenses/sources/.
+https://github.com/CadQuery/cadquery
+https://github.com/CadQuery/OCP
+https://freeimage.sourceforge.io/
+https://github.com/conda-forge/freeimage-feedstock
+
+CPython is under the Python Software Foundation license. Tcl and Tk are
+under their respective BSD-style terms. Their license texts are in
+licenses/. The PyInstaller bootloader uses the license exception described
+in the included PyInstaller COPYING.txt.
+https://www.python.org/downloads/release/python-31213/
+https://github.com/python/cpython-source-deps
+https://pyinstaller.org/en/stable/license.html
+
+CasADi is under LGPL v3 or later and linked through a separate native library.
+Its upstream source archive is in licenses/sources/. CasADi and the other
+wheels' supplied license, attribution and bundled-component notices are in
+licenses/ under their package names. WHEEL_LICENSE_INDEX.txt maps the
+short packaged filenames to their original wheel paths.
+https://github.com/casadi/casadi/releases/tag/3.8.2
+
+Microsoft Visual C++ runtime DLLs are Microsoft software. The app uses
+app-local DLLs and Windows 10/11's operating-system Universal CRT. Consult
+the Microsoft software terms and distributable-code list for redistribution.
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution
+https://learn.microsoft.com/cpp/windows/universal-crt-deployment
+
+The compiled kernels in _internal/flatface/ (_native.cp312-win_amd64.pyd)
+are Demeshify's own code, written in Rust and built with PyO3,
+rust-numpy, ndarray, rayon and the other crates listed in
+licenses/rust/INDEX.txt, with each crate's license texts beside it. The Rust
+standard library is linked in statically under MIT OR Apache-2.0. The crates
+are under MIT and/or Apache-2.0, rust-numpy under BSD-2-Clause; two crates
+used only while building add Unicode-3.0 and the LLVM exception.
+https://www.rust-lang.org/policies/licenses
+https://github.com/PyO3/pyo3
+https://github.com/PyO3/rust-numpy
+
+Demeshify itself is under the MIT License: see LICENSE.txt.
+See DEPENDENCIES.txt for the tested build versions.

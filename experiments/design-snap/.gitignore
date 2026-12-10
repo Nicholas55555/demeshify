@@ -1,0 +1,29 @@
+# Generated output and records about the test models: never in the repository (FILES.md)
+/engine/
+/engine-dev/
+/runs/
+/out/
+/steps*/
+/lettering/out/
+__pycache__/
+*.step
+*.stp
+*.stl
+*.3mf
+*.png
+*.log
+
+# Records about the test models, kept locally
+/RESULTS.md
+/NOTES.md
+/lettering/RESULTS.md
+/lettering/FORMAT-results.md
+
+# The export list (the files it names are what ships)
+/MANIFEST.txt
+
+# Local helpers: hard-coded local paths, a one-off check of one model, a replaced format
+/run_pilots.sh
+/measure_runs.sh
+/hypothesis.py
+/export_lite.py

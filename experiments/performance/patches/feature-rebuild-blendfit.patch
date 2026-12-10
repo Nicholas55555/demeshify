@@ -1,0 +1,306 @@
+--- a/feature-rebuild/blendfit.py
++++ b/feature-rebuild/blendfit.py
+@@ -31,6 +31,10 @@
+ import frlib as fl  # noqa: E402
+ import geom  # noqa: E402
+ from blendfind import classify_triangles, load_surfaces  # noqa: E402
++import os  # noqa: E402
++import fastspine  # noqa: E402
++
++FAST_FIT = __import__('os').environ.get('FEATURE_FAST_FIT', '1') != '0'   # the spine solve for all vertices at once
+ 
+ ON = 0.002            # a vertex this close to a surface is on it (for blend vertices: farther from both)
+ BLENDED = 0.005       # an edge whose points lie farther than this from the STL is blended there
+@@ -131,6 +135,13 @@
+ 
+ def fit_radius(points, si, sj, signs, convex, r0):
+     """least-squares rolling-ball radius for blend vertices between surfaces si, sj."""
++    if FAST_FIT:
++        return fastspine.fit_radius(points, si, sj, signs, convex, r0)
++    return fit_radius_one_by_one(points, si, sj, signs, convex, r0)
++
++
++def fit_radius_one_by_one(points, si, sj, signs, convex, r0):
++    """fit_radius as before: each vertex's spine point on its own (the reference for fastspine)."""
+     sgn = -1.0 if convex else 1.0
+ 
+     def residuals(r):
+@@ -217,6 +228,7 @@
+     part_i, part_n = 0, 1                  # --part i/n: fit only the edges k with k % n == i (blendfit_par.py)
+     if '--part' in sys.argv:
+         part_i, part_n = map(int, sys.argv[sys.argv.index('--part') + 1].split('/'))
++    claims = sys.argv[sys.argv.index('--claims') + 1] if '--claims' in sys.argv else None   # blendfit_par.py
+     t0 = time.perf_counter()
+     vertices, triangles = fl.read_stl(stl)
+     surfs = load_surfaces(surf_json)
+@@ -281,8 +293,28 @@
+                 ndist[v], near[v] = dist_, k
+     fl.log('set-up done in %.1f s' % (time.perf_counter() - t0))
+     rows = []
+-    for k, e in enumerate(edges):
+-        if k % part_n != part_i:
++    order = range(len(edges))
++    if claims:
++        # the workers take the edges on demand, heaviest first: the blend vertices an edge fits, times its pairs
++        def weight(k):
++            e = edges[k]
++            if not (e['stl_distance'].max() > BLENDED and min(e['surfaces']) >= 0):
++                return 0
++            pairs = 1 + len(tangent_nb.get(e['faces'][0], ())) + len(tangent_nb.get(e['faces'][1], ()))
++            return min(int(((near == k) & (ndist <= NEAR_EDGE)).sum()), 120) * pairs
++        order = sorted(range(len(edges)), key=lambda k: (-weight(k), k))
++
++    def take_edge(k):
++        if not claims:
++            return k % part_n == part_i
++        try:
++            os.close(os.open(os.path.join(claims, str(k)), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
++            return True
++        except FileExistsError:
++            return False
++    for k in order:
++        e = edges[k]
++        if not take_edge(k):
+             continue
+         si_, sj_ = e['surfaces']
+         dmax = float(e['stl_distance'].max())
+--- a/feature-rebuild/blendfit_par.py
++++ b/feature-rebuild/blendfit_par.py
+@@ -6,6 +6,7 @@
+ import concurrent.futures as cf
+ import json
+ import os
++import shutil
+ import sys
+ import time
+ 
+@@ -29,6 +30,13 @@
+     batch.MEM_LIMIT = int(gb * 2 ** 30)
+     t0 = time.perf_counter()
+ 
++    claims = out + '.claims'                 # one empty file per edge taken (blendfit.py --claims)
++    on_demand = os.environ.get('FEATURE_FIT_CLAIMS', '1') != '0'   # else every n-th edge to worker n, as before
++    if os.path.isdir(claims):
++        shutil.rmtree(claims)
++    if on_demand:
++        os.makedirs(claims)
++
+     def one(i):
+         part = '%s.part%d' % (out, i)
+         if os.path.exists(part):
+@@ -36,7 +44,7 @@
+         log = part + '.log'
+         open(log, 'w').close()
+         code, secs, peak = batch.run([batch.PY, '-I', os.path.join(HERE, 'blendfit.py'), sharp, stl, surf, part,
+-                                      '--part', '%d/%d' % (i, jobs)], log, 3000)
++                                      '--part', '%d/%d' % (i, jobs)] + (['--claims', claims] if on_demand else []), log, 3000)
+         return i, code, secs, peak
+     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
+         res = list(ex.map(one, range(jobs)))
+@@ -57,6 +65,7 @@
+     json.dump(merged, open(out, 'w'), indent=0)
+     for i in range(jobs):
+         os.remove('%s.part%d' % (out, i))
++    shutil.rmtree(claims, ignore_errors=True)
+     print('merged %d edges from %d workers in %.1f s' % (len(rows), jobs, time.perf_counter() - t0))
+ 
+ 
+--- a/feature-rebuild/toanalytic.py
++++ b/feature-rebuild/toanalytic.py
+@@ -34,6 +34,9 @@
+ from analytic import face_points  # noqa: E402
+ from blendfind import load_surfaces  # noqa: E402
+ from blendfit import face_surface_index, uv_normal  # noqa: E402
++import fastspine  # noqa: E402
++
++FAST_SPINE = __import__('os').environ.get('FEATURE_FAST_FIT', '1') != '0'   # a face's samples' spine points at once
+ 
+ ROLL_TOL = 2e-4          # the B-spline face must be this close to the rolling ball to be recognised
+ SPINE_TOL = 1e-7         # spine points this close to a line / circle
+@@ -84,15 +87,21 @@
+             for convex in (True, False):
+                 sg = -1.0 if convex else 1.0
+                 ta, tb = sg * r * signs.get(a, 1), sg * r * signs.get(b, 1)
+-                cs, res = [], []
+-                for p in pts:
+-                    c = geom.spine_point(p, sa, sb, ta, tb)
+-                    if c is None:
+-                        break
+-                    cs.append(c)
+-                    res.append(np.linalg.norm(p - c) - r)
+-                if len(cs) < len(pts):
+-                    continue
++                if FAST_SPINE and len(pts):
++                    cs, dead = fastspine.spine_points(pts, sa, sb, ta, tb, return_dead=True)
++                    if dead.any():
++                        continue            # a sample without a spine point: as the loop below breaks off there
++                    res = np.linalg.norm(pts - cs, axis=1) - r
++                else:
++                    cs, res = [], []
++                    for p in pts:
++                        c = geom.spine_point(p, sa, sb, ta, tb)
++                        if c is None:
++                            break
++                        cs.append(c)
++                        res.append(np.linalg.norm(p - c) - r)
++                    if len(cs) < len(pts):
++                        continue
+                 dev = float(np.abs(res).max())
+                 if best is None or dev < best['roll']:
+                     best = {'pair': (a, b), 'radius': r, 'convex': convex, 'roll': dev, 'spine': np.array(cs)}
+--- /dev/null
++++ b/feature-rebuild/fastspine.py
+@@ -0,0 +1,153 @@
++"""Rolling-ball spine points for many STL vertices at once, with the same floating-point results as
++geom.spine_point called once per vertex.
++
++blendfit.fit_radius evaluates the spine point of up to 120 vertices for each trial radius of a golden-section search
++(about 45 trials, then up to 6 round radii): some 5,000 calls of geom.spine_point per surface pair, each a Newton
++solve of 2-10 steps on 3-vectors, almost all of it NumPy call overhead. Here each Newton step runs for all the
++vertices still iterating at once.
++
++Bit for bit the same: every operation is the one geom.spine_point / geom.natural_sd apply to one point, applied to
++each row of a stack (checked on this machine and NumPy 2.5.5 with OpenBLAS, OPENBLAS_NUM_THREADS=1, by
++test_fit_exact.py, which compares every output of the two versions on real parts):
++- a 3-vector product with a fixed vector, which NumPy sends through BLAS gemv for one row, is done per row as
++  (k,1,3) @ (3,) (a stacked matmul makes the same gemv call for each row; (k,3) @ (3,) would not: OpenBLAS's
++  multi-row kernel sums in another order);
++- 2x2 systems, determinants, (2,3)@(3,2) and (3,2)@(2,) products: stacked matmul / linalg, which loop the same
++  routine over the stack;
++- norms of 3-vectors: np.linalg.norm(..., axis=1), the same sum as the 1-D norm here;
++- dot products of two 3-vectors: (k,1,3) @ (k,3,1), the same as the 1-D dot here.
++Each vertex stops at its own convergence or failure, as the one-point loop does, and later steps leave it alone.
++"""
++from __future__ import annotations
++
++import math
++
++import numpy as np
++
++
++def _matvec(rows, v):
++    """rows (k,3) @ v (3,) with each row's result as (1,3) @ (3,) gives it."""
++    return (rows[:, None, :] @ v)[:, 0]
++
++
++def natural_sd_rows(s, p):
++    """geom.natural_sd(s, row) for every row of p (k,3): (values (k,), gradients (k,3))."""
++    k = s['kind']
++    if k == 'plane':
++        return _matvec(p, s['normal']) - s['offset'], np.tile(s['normal'], (len(p), 1))
++    if k == 'cylinder':
++        q = p - s['point']
++        radial = q - np.outer(_matvec(q, s['axis']), s['axis'])
++        rho = np.linalg.norm(radial, axis=1)
++        return rho - s['radius'], radial / np.maximum(rho, 1e-15)[:, None]
++    if k == 'sphere':
++        q = p - s['centre']
++        rho = np.linalg.norm(q, axis=1)
++        return rho - s['radius'], q / np.maximum(rho, 1e-15)[:, None]
++    if k == 'cone':
++        a, ang = s['axis'], s['half_angle']
++        q = p - s['apex']
++        h = _matvec(q, a)
++        radial = q - np.outer(h, a)
++        rho = np.linalg.norm(radial, axis=1)
++        ru = radial / np.maximum(rho, 1e-15)[:, None]
++        n = ru * math.cos(ang) - np.outer(np.full(len(p), math.sin(ang)), a)
++        return rho * math.cos(ang) - h * math.sin(ang), n
++    if k == 'torus':
++        a = s['axis']
++        q = p - s['point']
++        h = _matvec(q, a)
++        radial = q - np.outer(h, a)
++        rho = np.linalg.norm(radial, axis=1)
++        ru = radial / np.maximum(rho, 1e-15)[:, None]
++        ring = s['point'] + ru * s['major']
++        d = p - ring
++        dn = np.linalg.norm(d, axis=1)
++        return dn - s['minor'], d / np.maximum(dn, 1e-15)[:, None]
++    raise ValueError(k)
++
++
++def spine_points(points, si, sj, ti, tj, iters=60, return_dead=False):
++    """geom.spine_point(p, si, sj, ti, tj) for every row p of points (k,3), each from its own start p: (k,3), with a
++    row of NaN where geom.spine_point returns None. With `return_dead`, also the rows where it returns None."""
++    points = np.asarray(points, float)
++    c_all = np.array(points, float)                  # each vertex starts at itself (start=None)
++    active = np.ones(len(points), bool)
++    dead = np.zeros(len(points), bool)
++    for _ in range(iters):
++        idx = np.flatnonzero(active)
++        if not len(idx):
++            break
++        c = c_all[idx]
++        gi_v, gi = natural_sd_rows(si, c)
++        gj_v, gj = natural_sd_rows(sj, c)
++        g = np.stack([gi_v - ti, gj_v - tj], axis=1)              # (k,2)
++        J = np.stack([gi, gj], axis=1)                            # (k,2,3)
++        JT = np.swapaxes(J, 1, 2)                                 # (k,3,2)
++        JJ = J @ JT                                               # (k,2,2)
++        singular = np.abs(np.linalg.det(JJ)) < 1e-14
++        if singular.any():
++            dead[idx[singular]] = True
++            active[idx[singular]] = False
++            ok = ~singular
++            idx, c, g, JJ, JT = idx[ok], c[ok], g[ok], JJ[ok], JT[ok]
++            if not len(idx):
++                continue
++        step = (JT @ np.linalg.solve(JJ, g[:, :, None]))[:, :, 0]  # (k,3)
++        c = c - step
++        gi_v, gi = natural_sd_rows(si, c)
++        gj_v, gj = natural_sd_rows(sj, c)
++        t = np.cross(gi, gj)
++        nt = np.linalg.norm(t, axis=1)
++        flat = nt < 1e-12
++        if flat.any():
++            dead[idx[flat]] = True
++            active[idx[flat]] = False
++            ok = ~flat
++            idx, c, t, nt, step = idx[ok], c[ok], t[ok], nt[ok], step[ok]
++            if not len(idx):
++                continue
++        t = t / nt[:, None]
++        p = points[idx]
++        move = ((p - c)[:, None, :] @ t[:, :, None])[:, 0, 0]
++        c = c + move[:, None] * t
++        c_all[idx] = c
++        done = (np.linalg.norm(step, axis=1) < 1e-13) & (np.abs(move) < 1e-13)
++        active[idx[done]] = False
++    c_all[dead] = np.nan
++    return (c_all, dead) if return_dead else c_all
++
++
++def fit_radius(points, si, sj, signs, convex, r0):
++    """blendfit.fit_radius with every trial radius's spine points worked out at once (same results)."""
++    sgn = -1.0 if convex else 1.0
++    points = np.asarray(points, float)
++
++    def residuals(r):
++        c = spine_points(points, si, sj, sgn * r * signs[0], sgn * r * signs[1])
++        out = np.linalg.norm(points - c, axis=1) - r          # NaN where there is no spine point
++        return out
++
++    def cost(r):
++        res = residuals(r)
++        res = res[np.isfinite(res)]
++        return float(np.sqrt((res ** 2).mean())) if len(res) else 1e9
++
++    lo, hi = max(0.02, r0 * 0.3), r0 * 3.0
++    g = (math.sqrt(5) - 1) / 2
++    a, b = lo, hi
++    c1, c2 = b - g * (b - a), a + g * (b - a)
++    f1, f2 = cost(c1), cost(c2)
++    for _ in range(40):
++        if f1 < f2:
++            b, c2, f2 = c2, c1, f1
++            c1 = b - g * (b - a)
++            f1 = cost(c1)
++        else:
++            a, c1, f1 = c1, c2, f2
++            c2 = a + g * (b - a)
++            f2 = cost(c2)
++        if b - a < 1e-7:
++            break
++    r = 0.5 * (a + b)
++    return r, residuals(r), residuals

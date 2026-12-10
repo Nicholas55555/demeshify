@@ -1,0 +1,10 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "script",
+  "id": "flatface-merge-planar-brep-script",
+  "author": "FlatFace Fusion",
+  "description": {"": "Non-destructively merge connected planar BRep faces in a NEW direct-model document."},
+  "version": "0.1.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac"
+}

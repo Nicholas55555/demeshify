@@ -1,0 +1,37 @@
+--- a/flatface/rebuild_kernel.py
++++ b/flatface/rebuild_kernel.py
+@@ -291,9 +291,31 @@
+ 
+ 
+ def face_kinds(shape):
+-    import cadquery as cq
+-
+-    return Counter(face.geomType().lower() for face in cq.Shape.cast(shape).Faces())
++    """How many faces of each kind of surface the shape has, the kinds in the order they first appear.
++
++    The same as cadquery's `Counter(face.geomType().lower() for face in cq.Shape.cast(shape).Faces())`, without
++    importing cadquery (1.6-1.8 s of CPU in each process that checks a result): its Faces() lists the faces of
++    TopExp.MapShapes in map order, and geomType() names each one from BRepAdaptor_Surface(face).GetType().
++    """
++    from OCP.BRepAdaptor import BRepAdaptor_Surface
++    from OCP.GeomAbs import (GeomAbs_BezierSurface, GeomAbs_BSplineSurface, GeomAbs_Cone, GeomAbs_Cylinder,
++                             GeomAbs_OffsetSurface, GeomAbs_OtherSurface, GeomAbs_Plane, GeomAbs_Sphere,
++                             GeomAbs_SurfaceOfExtrusion, GeomAbs_SurfaceOfRevolution, GeomAbs_Torus)
++    from OCP.TopAbs import TopAbs_FACE
++    from OCP.TopExp import TopExp
++    from OCP.TopoDS import TopoDS
++    from OCP.TopTools import TopTools_IndexedMapOfShape
++
++    if shape.IsNull():
++        raise ValueError('Null TopoDS_Shape object')
++    names = {GeomAbs_Plane: 'plane', GeomAbs_Cylinder: 'cylinder', GeomAbs_Cone: 'cone', GeomAbs_Sphere: 'sphere',
++             GeomAbs_Torus: 'torus', GeomAbs_BezierSurface: 'bezier', GeomAbs_BSplineSurface: 'bspline',
++             GeomAbs_SurfaceOfRevolution: 'revolution', GeomAbs_SurfaceOfExtrusion: 'extrusion',
++             GeomAbs_OffsetSurface: 'offset', GeomAbs_OtherSurface: 'other'}
++    faces = TopTools_IndexedMapOfShape()
++    TopExp.MapShapes_s(shape, TopAbs_FACE, faces)
++    return Counter(names[BRepAdaptor_Surface(TopoDS.Face_s(faces.FindKey(index))).GetType()]
++                   for index in range(1, faces.Extent() + 1))
+ 
+ 
+ def stated_gaps(shape, least=1e-6):

@@ -1,0 +1,18 @@
+{
+  "source_file": "/mnt/data/FlatFaceFusion/tests/hole.stl",
+  "output_file": "/mnt/data/FlatFaceFusion/tests/hole.step",
+  "input_triangles": 520,
+  "input_vertices": 260,
+  "candidate_regions": 132,
+  "merged_regions": 132,
+  "merged_triangles": 520,
+  "output_cad_faces": 132,
+  "max_vertex_move_mm": 1.7819453741037315e-14,
+  "input_watertight": true,
+  "output_valid": true,
+  "input_volume_mm3": 14364.091110044305,
+  "output_volume_mm3": 14364.09111004432,
+  "volume_change_percent": 1.139710442275398e-13,
+  "elapsed_seconds": 0.166,
+  "notes": "Geometry-only BRep: no original sketches or feature history."
+}
