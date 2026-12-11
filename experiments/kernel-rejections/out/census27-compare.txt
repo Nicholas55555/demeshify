@@ -1,0 +1,138 @@
+## arm.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    97 (flat 41, triangles 14, cyl 18, torus 16) patches faceted 0, given up by flats 14 | 62.776 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    97 (flat 41, triangles 14, cyl 18, torus 16) patches faceted 0, given up by flats 14 | 84.674 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    97 (flat 41, triangles 14, cyl 18, torus 16) patches faceted 0, given up by flats 14 | 74.515 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Buckle.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    76 (flat 53, triangles 0, cyl 22, torus 1) patches faceted 0, given up by flats 0 | 2.702 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    76 (flat 53, triangles 0, cyl 22, torus 1) patches faceted 0, given up by flats 0 | 3.556 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    76 (flat 53, triangles 0, cyl 22, torus 1) patches faceted 0, given up by flats 0 | 4.307 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Compressed slider.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    24 (flat 14, triangles 0, cyl 8, torus 1) patches faceted 0, given up by flats 0 | 7.176 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    24 (flat 14, triangles 0, cyl 8, torus 1) patches faceted 0, given up by flats 0 | 11.29 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    24 (flat 14, triangles 0, cyl 8, torus 1) patches faceted 0, given up by flats 0 | 10.005 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Hebel.stl
+   060        assemblies   7 rejected   6 self-check  1 | made   220 (flat 31, triangles 177, cyl 11, torus 0) patches faceted 3, given up by flats 3 | 1.723 s
+              rejections: {('a gap it would state is too large for a ', 4508): 6}
+   weld2      assemblies   7 rejected   6 self-check  1 | made   220 (flat 29, triangles 179, cyl 11, torus 0) patches faceted 3, given up by flats 4 | 2.603 s | weld 3 collapsed (skipped 0 link, 1 flip), largest move 0.66 um
+              rejections: {('a gap it would state is too large for a ', 4576): 6}
+   revoke     assemblies   5 rejected   4 self-check  1 | made   211 (flat 25, triangles 173, cyl 12, torus 0) patches faceted 2, given up by flats 1 | 2.236 s | weld 3 collapsed (skipped 0 link, 1 flip), largest move 0.66 um
+              rejections: {('a gap it would state is too large for a ', 4576): 4}
+## Hebelhalter.stl
+   060        assemblies   3 rejected   2 self-check  1 | made   717 (flat 66, triangles 631, cyl 20, torus 0) patches faceted 3, given up by flats 22 | 4.048 s
+              rejections: {('a gap it would state is too large for a ', 4508): 2}
+   weld2      assemblies   3 rejected   2 self-check  1 | made   717 (flat 66, triangles 631, cyl 20, torus 0) patches faceted 3, given up by flats 22 | 5.27 s | weld 2 collapsed (skipped 0 link, 0 flip), largest move 0.12 um
+              rejections: {('a gap it would state is too large for a ', 4576): 2}
+   revoke     assemblies   1 rejected   0 self-check  1 | made   711 (flat 65, triangles 626, cyl 20, torus 0) patches faceted 1, given up by flats 19 | 4.008 s | weld 2 collapsed (skipped 0 link, 0 flip), largest move 0.12 um
+## HP OfficeJet 9020 Tray Extension v1.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    32 (flat 24, triangles 4, cyl 4, torus 0) patches faceted 0, given up by flats 2 | 0.307 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    37 (flat 24, triangles 9, cyl 4, torus 0) patches faceted 0, given up by flats 6 | 0.316 s | weld 1 collapsed (skipped 0 link, 0 flip), largest move 1.04 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    37 (flat 24, triangles 9, cyl 4, torus 0) patches faceted 0, given up by flats 6 | 0.465 s | weld 1 collapsed (skipped 0 link, 0 flip), largest move 1.04 um
+## i6-30x30l.stl
+   060        assemblies   1 rejected   0 self-check  1 | made   155 (flat 78, triangles 0, cyl 77, torus 0) patches faceted 0, given up by flats 0 | 1.852 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made   155 (flat 78, triangles 0, cyl 77, torus 0) patches faceted 0, given up by flats 0 | 2.509 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made   155 (flat 78, triangles 0, cyl 77, torus 0) patches faceted 0, given up by flats 0 | 2.618 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## i6-30x30n.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    75 (flat 38, triangles 0, cyl 37, torus 0) patches faceted 0, given up by flats 0 | 0.893 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    75 (flat 38, triangles 0, cyl 37, torus 0) patches faceted 0, given up by flats 0 | 1.091 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    75 (flat 38, triangles 0, cyl 37, torus 0) patches faceted 0, given up by flats 0 | 1.211 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## left magazine front.stl
+   060        assemblies   2 rejected   1 self-check  1 | made  1918 (flat 132, triangles 1756, cyl 26, torus 3) patches faceted 0, given up by flats 70 | 12.609 s
+              rejections: {('a gap it would state is too large for a ', 4508): 1}
+   weld2      assemblies   2 rejected   1 self-check  1 | made  1918 (flat 132, triangles 1756, cyl 26, torus 3) patches faceted 0, given up by flats 70 | 17.321 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+              rejections: {('a gap it would state is too large for a ', 4576): 1}
+   revoke     assemblies   1 rejected   0 self-check  1 | made  1916 (flat 133, triangles 1753, cyl 26, torus 3) patches faceted 0, given up by flats 67 | 13.514 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## left magazine rear.stl
+   060        assemblies  18 rejected  17 self-check  1 | made   482 (flat 154, triangles 255, cyl 59, torus 6) patches faceted 20, given up by flats 37 | 62.92 s
+              rejections: {('a gap it would state is too large for a ', 4508): 17}
+   weld2      assemblies   8 rejected   7 self-check  1 | made   379 (flat 153, triangles 153, cyl 59, torus 6) patches faceted 4, given up by flats 27 | 30.08 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.12 um
+              rejections: {('a gap it would state is too large for a ', 4576): 7}
+   revoke     assemblies   1 rejected   0 self-check  1 | made   360 (flat 153, triangles 134, cyl 59, torus 6) patches faceted 0, given up by flats 15 | 15.264 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.12 um
+## Left magazine.stl
+   060        assemblies  20 rejected  19 self-check  1 | made  1517 (flat 199, triangles 1238, cyl 61, torus 10) patches faceted 21, given up by flats 40 | 70.821 s
+              rejections: {('a gap it would state is too large for a ', 4508): 19}
+   weld2      assemblies  10 rejected   9 self-check  1 | made  1424 (flat 199, triangles 1145, cyl 61, torus 10) patches faceted 5, given up by flats 32 | 47.713 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.17 um
+              rejections: {('a gap it would state is too large for a ', 4576): 9}
+   revoke     assemblies   1 rejected   0 self-check  1 | made  1395 (flat 200, triangles 1115, cyl 61, torus 10) patches faceted 0, given up by flats 17 | 30.711 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.17 um
+## Load mechanism.stl
+   060        assemblies   1 rejected   0 self-check  1 | made   132 (flat 17, triangles 98, cyl 17, torus 0) patches faceted 0, given up by flats 9 | 2.061 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made   132 (flat 17, triangles 98, cyl 17, torus 0) patches faceted 0, given up by flats 9 | 2.706 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made   132 (flat 17, triangles 98, cyl 17, torus 0) patches faceted 0, given up by flats 9 | 3.801 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Magazine_body.stl
+   060        assemblies  20 rejected  18 self-check  2 | made  5013 (flat 2682, triangles 2162, cyl 145, torus 11) patches faceted 34, given up by flats 416 | 142.702 s
+              rejections: {('a gap it would state is too large for a ', 4508): 18}
+   weld2      assemblies  20 rejected  18 self-check  2 | made  5013 (flat 2682, triangles 2162, cyl 145, torus 11) patches faceted 34, given up by flats 416 | 169.557 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+              rejections: {('a gap it would state is too large for a ', 4576): 18}
+   revoke     assemblies  21 rejected  18 self-check  3 | made  5013 (flat 2682, triangles 2162, cyl 145, torus 11) patches faceted 34, given up by flats 416 | 188.066 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+              rejections: {('a gap it would state is too large for a ', 4576): 18}
+## Magazine_body_200mm_1.stl
+   060        assemblies  26 rejected  23 self-check  3 | made  4960 (flat 2548, triangles 2277, cyl 113, torus 12) patches faceted 35, given up by flats 370 | 186.839 s
+              rejections: {('the kernel did not accept its face', 3969): 1, ('the kernel did not accept its face', 4489): 2, ('a gap it would state is too large for a ', 4508): 20}
+   weld2      assemblies  25 rejected  22 self-check  3 | made  4862 (flat 2527, triangles 2198, cyl 113, torus 12) patches faceted 33, given up by flats 363 | 202.231 s | weld 1 collapsed (skipped 0 link, 0 flip), largest move 1.23 um
+              rejections: {('the kernel did not accept its face', 4541): 2, ('a gap it would state is too large for a ', 4576): 20}
+   revoke     assemblies   5 rejected   4 self-check  1 | made  5995 (flat 2683, triangles 3221, cyl 81, torus 8) patches faceted 129, given up by flats 535 | 118.086 s | weld 1 collapsed (skipped 0 link, 0 flip), largest move 1.23 um
+              rejections: {('the kernel did not accept its face', 4541): 2, ('a gap it would state is too large for a ', 4576): 2}
+## Magazine_body_200mm_2.stl
+   060        assemblies   1 rejected   0 self-check  1 | made   274 (flat 183, triangles 57, cyl 29, torus 0) patches faceted 0, given up by flats 9 | 4.987 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made   274 (flat 183, triangles 57, cyl 29, torus 0) patches faceted 0, given up by flats 9 | 4.84 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made   274 (flat 183, triangles 57, cyl 29, torus 0) patches faceted 0, given up by flats 9 | 4.599 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Magazine_lock.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    24 (flat 13, triangles 0, cyl 11, torus 0) patches faceted 0, given up by flats 0 | 0.434 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    24 (flat 13, triangles 0, cyl 11, torus 0) patches faceted 0, given up by flats 0 | 0.663 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    24 (flat 13, triangles 0, cyl 11, torus 0) patches faceted 0, given up by flats 0 | 2.658 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Picatinny Rail  v1.stl
+   060        assemblies   1 rejected   0 self-check  1 | made   178 (flat 172, triangles 0, cyl 6, torus 0) patches faceted 0, given up by flats 0 | 2.46 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made   178 (flat 172, triangles 0, cyl 6, torus 0) patches faceted 0, given up by flats 0 | 2.512 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made   178 (flat 172, triangles 0, cyl 6, torus 0) patches faceted 0, given up by flats 0 | 3.409 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Picatinny Rail front.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    66 (flat 62, triangles 0, cyl 4, torus 0) patches faceted 0, given up by flats 0 | 0.923 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    66 (flat 62, triangles 0, cyl 4, torus 0) patches faceted 0, given up by flats 0 | 1.053 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    66 (flat 62, triangles 0, cyl 4, torus 0) patches faceted 0, given up by flats 0 | 1.493 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Picatinny Rail rear.stl
+   060        assemblies   1 rejected   0 self-check  1 | made   120 (flat 116, triangles 0, cyl 4, torus 0) patches faceted 0, given up by flats 0 | 1.615 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made   120 (flat 116, triangles 0, cyl 4, torus 0) patches faceted 0, given up by flats 0 | 1.727 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made   120 (flat 116, triangles 0, cyl 4, torus 0) patches faceted 0, given up by flats 0 | 2.274 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## pikatinirail.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    60 (flat 55, triangles 0, cyl 5, torus 0) patches faceted 0, given up by flats 0 | 0.525 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    60 (flat 55, triangles 0, cyl 5, torus 0) patches faceted 0, given up by flats 0 | 0.724 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    60 (flat 55, triangles 0, cyl 5, torus 0) patches faceted 0, given up by flats 0 | 0.622 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## pikatinirail_lang.stl
+   060        assemblies   1 rejected   0 self-check  1 | made    89 (flat 50, triangles 34, cyl 5, torus 0) patches faceted 0, given up by flats 33 | 0.827 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made    89 (flat 50, triangles 34, cyl 5, torus 0) patches faceted 0, given up by flats 33 | 1.015 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made    89 (flat 50, triangles 34, cyl 5, torus 0) patches faceted 0, given up by flats 33 | 0.853 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Right magazine front .stl
+   060        assemblies   2 rejected   1 self-check  1 | made  1986 (flat 139, triangles 1815, cyl 26, torus 5) patches faceted 0, given up by flats 73 | 14.401 s
+              rejections: {('a gap it would state is too large for a ', 4508): 1}
+   weld2      assemblies   2 rejected   1 self-check  1 | made  1986 (flat 139, triangles 1815, cyl 26, torus 5) patches faceted 0, given up by flats 73 | 16.279 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+              rejections: {('a gap it would state is too large for a ', 4576): 1}
+   revoke     assemblies   1 rejected   0 self-check  1 | made  1983 (flat 139, triangles 1812, cyl 26, torus 5) patches faceted 0, given up by flats 70 | 18.457 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## Right magazine rear.stl
+   060        assemblies  28 rejected  27 self-check  1 | made   664 (flat 198, triangles 396, cyl 55, torus 13) patches faceted 21, given up by flats 43 | 59.983 s
+              rejections: {('a gap it would state is too large for a ', 4508): 27}
+   weld2      assemblies  16 rejected  15 self-check  1 | made   590 (flat 195, triangles 325, cyl 55, torus 13) patches faceted 9, given up by flats 30 | 41.555 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.17 um
+              rejections: {('a gap it would state is too large for a ', 4576): 15}
+   revoke     assemblies   8 rejected   7 self-check  1 | made   566 (flat 193, triangles 303, cyl 55, torus 13) patches faceted 6, given up by flats 17 | 35.94 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.17 um
+              rejections: {('a gap it would state is too large for a ', 4576): 7}
+## Right magazine.stl
+   060        assemblies  28 rejected  27 self-check  1 | made  1619 (flat 248, triangles 1298, cyl 53, torus 17) patches faceted 27, given up by flats 49 | 66.926 s
+              rejections: {('a gap it would state is too large for a ', 4508): 27}
+   weld2      assemblies  21 rejected  20 self-check  1 | made  1603 (flat 248, triangles 1282, cyl 53, torus 17) patches faceted 16, given up by flats 41 | 61.324 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.17 um
+              rejections: {('a gap it would state is too large for a ', 4576): 20}
+   revoke     assemblies  11 rejected  10 self-check  1 | made  1573 (flat 246, triangles 1254, cyl 53, torus 17) patches faceted 12, given up by flats 26 | 54.945 s | weld 5 collapsed (skipped 0 link, 0 flip), largest move 1.17 um
+              rejections: {('a gap it would state is too large for a ', 4576): 10}
+## slide block.stl
+   060        assemblies   3 rejected   2 self-check  1 | made  2981 (flat 81, triangles 2854, cyl 31, torus 10) patches faceted 4, given up by flats 75 | 30.193 s
+              rejections: {('a gap it would state is too large for a ', 4508): 2}
+   weld2      assemblies   3 rejected   2 self-check  1 | made  2981 (flat 81, triangles 2854, cyl 31, torus 10) patches faceted 4, given up by flats 75 | 33.134 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+              rejections: {('a gap it would state is too large for a ', 4576): 2}
+   revoke     assemblies   1 rejected   0 self-check  1 | made  2980 (flat 80, triangles 2854, cyl 31, torus 10) patches faceted 3, given up by flats 75 | 30.503 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+## trigger.stl
+   060        assemblies  22 rejected  21 self-check  1 | made  2586 (flat 131, triangles 2404, cyl 32, torus 4) patches faceted 16, given up by flats 220 | 38.006 s
+              rejections: {('a gap it would state is too large for a ', 4508): 21}
+   weld2      assemblies  17 rejected  16 self-check  1 | made  2322 (flat 76, triangles 2193, cyl 32, torus 6) patches faceted 12, given up by flats 168 | 42.265 s | weld 8 collapsed (skipped 0 link, 0 flip), largest move 1.83 um
+              rejections: {('a gap it would state is too large for a ', 4576): 16}
+   revoke     assemblies  16 rejected  14 self-check  2 | made  2320 (flat 76, triangles 2191, cyl 32, torus 6) patches faceted 11, given up by flats 168 | 36.606 s | weld 8 collapsed (skipped 0 link, 0 flip), largest move 1.83 um
+              rejections: {('a gap it would state is too large for a ', 4576): 14}
+## washer.stl
+   060        assemblies   1 rejected   0 self-check  1 | made   145 (flat 36, triangles 101, cyl 3, torus 0) patches faceted 0, given up by flats 9 | 11.646 s
+   weld2      assemblies   1 rejected   0 self-check  1 | made   145 (flat 36, triangles 101, cyl 3, torus 0) patches faceted 0, given up by flats 9 | 16.826 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um
+   revoke     assemblies   1 rejected   0 self-check  1 | made   145 (flat 36, triangles 101, cyl 3, torus 0) patches faceted 0, given up by flats 9 | 12.216 s | weld 0 collapsed (skipped 0 link, 0 flip), largest move 0.00 um

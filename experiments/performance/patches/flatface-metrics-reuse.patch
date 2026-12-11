@@ -1,0 +1,75 @@
+--- a/flatface/rebuild.py
++++ b/flatface/rebuild.py
+@@ -220,7 +220,9 @@
+     from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+ 
+     from .converter import name_step_product
+-
++    from .rebuild_kernel import in_place_changes
++
++    in_place_changes[0] += 1          # the writer's shape processing works on the solid itself (seen: faces' Checked flags)
+     with BytesIO() as payload:
+         writer = STEPControl_Writer()
+         if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone
+@@ -486,8 +488,38 @@
+     from .rebuild_helper import through_binary
+     from .rebuild_recognise import PLANE_DISTANCE_MM
+     from .rebuild_repair import LeftAlone, carve_whole, repair, splice
++    from .rebuild_kernel import in_place_changes
+     from .rebuild_sections import build_body, fusion_script, write_dxf
+-    from .volume_exact import shape_metrics
++    from .volume_exact import shape_metrics as measured_now
++
++    measured = {}                                     # id(solid) -> (that solid, in_place_changes then, its metrics)
++    check_reuse = os.environ.get('FLATFACE_CHECK_REUSE') == '1'
++
++    def shape_metrics(shape, **options):
++        """volume_exact.shape_metrics, kept for this rebuild: a solid measured again gives what it gave before.
++
++        The metrics depend on a solid's geometry, tolerances, topology and stored triangles. Between two of its
++        measurements here a solid is read, meshed with the triangles removed again (rebuild_kernel.tessellate; that
++        also clears its faces' Checked flags, which the measurement does not read), and cut or fused without being
++        changed (the kernel's non-destructive mode; merge_faces works on a copy). Two things may change more of a
++        solid they are given, and count in rebuild_kernel.in_place_changes: the destructive fuses of fuse_and_unify's
++        fallback, and the STEP writer. After either, every solid is measured again. Kept by the solid object itself,
++        which stays alive while kept, so no other solid can take its place. With FLATFACE_CHECK_REUSE=1 a solid that
++        would be answered from here is measured again and must give the same."""
++        import copy
++
++        known = measured.get(id(shape)) if not options else None
++        reusable = known is not None and known[0] is shape and known[1] == in_place_changes[0]
++        if reusable and not check_reuse:
++            return copy.deepcopy(known[2])
++        metrics = measured_now(shape, **options)
++        if reusable and repr(known[2]) != repr(metrics):
++            message = f'reused metrics differ from the ones worked out again: {known[2]!r} != {metrics!r}'
++            sys.stderr.write('FLATFACE_CHECK_REUSE: ' + message[:2000] + '\n')
++            raise AssertionError(message)
++        if not options:
++            measured[id(shape)] = (shape, in_place_changes[0], copy.deepcopy(metrics))
++        return metrics
+ 
+     directory = data['_report_path'].parent
+     limit = float(options['max_deviation_mm'])
+--- a/flatface/rebuild_kernel.py
++++ b/flatface/rebuild_kernel.py
+@@ -187,6 +187,11 @@
+     return check
+ 
+ 
++# How many times something may have changed, in place, a solid it was given: the destructive fuses below, and the STEP
++# writer (rebuild._unchecked_step_bytes). Whoever keeps what it measured of a solid measures it again once this moves.
++in_place_changes = [0]
++
++
+ def fuse_and_unify(pieces, fuzzy=0.0):
+     """Fuse solids and merge faces that lie on one surface.
+ 
+@@ -208,6 +213,7 @@
+         if fuse.IsDone() and not fuse.Shape().IsNull():
+             shape = fuse.Shape()
+         else:                         # all at once failed: join the pieces one at a time instead
++            in_place_changes[0] += 1  # these fuses run destructive: they may loosen tolerances inside the pieces
+             for piece in pieces[1:]:
+                 step = BRepAlgoAPI_Fuse(shape, piece)
+                 if not step.IsDone() or step.Shape().IsNull():

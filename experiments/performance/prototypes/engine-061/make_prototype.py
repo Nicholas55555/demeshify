@@ -1,7 +1,7 @@
 """Faster STL-surface route for 0.6.1, same results: what does not change is not worked out again.
 
 usage: python -I make_prototype.py <engine folder> <new folder> [step ...] [--native <_native.dll>]
-       steps (default: tiers, place, outline, lock; also: winding, native-winding)
+       steps (default: tiers, place, outline, lock; also: winding, native-winding, metrics, pipe-uv)
 Copies the engine (flatface/ and its top-level modules) and changes flatface/rebuild_patches.py:
 - tiers: when the first tier (rolling-ball fillets drawn as one face) finds none, the tier after it asks for exactly
   the same groups, planes, named blends and candidates; it now uses the ones the first tier worked out (nothing has
@@ -437,6 +437,147 @@ def winding_number(triangles, points):
 """),
         ],
     },
+    'metrics': {
+        'flatface/rebuild.py': [
+            ("""    from .rebuild_sections import build_body, fusion_script, write_dxf
+    from .volume_exact import shape_metrics
+
+    directory = data['_report_path'].parent
+""",
+             """    from .rebuild_kernel import in_place_changes
+    from .rebuild_sections import build_body, fusion_script, write_dxf
+    from .volume_exact import shape_metrics as measured_now
+
+    measured = {}                                     # id(solid) -> (that solid, in_place_changes then, its metrics)
+    check_reuse = os.environ.get('FLATFACE_CHECK_REUSE') == '1'
+
+    def shape_metrics(shape, **options):
+        \"\"\"volume_exact.shape_metrics, kept for this rebuild: a solid measured again gives what it gave before.
+
+        The metrics depend on a solid's geometry, tolerances, topology and stored triangles. Between two of its
+        measurements here a solid is read, meshed with the triangles removed again (rebuild_kernel.tessellate; that
+        also clears its faces' Checked flags, which the measurement does not read), and cut or fused without being
+        changed (the kernel's non-destructive mode; merge_faces works on a copy). Two things may change more of a
+        solid they are given, and count in rebuild_kernel.in_place_changes: the destructive fuses of fuse_and_unify's
+        fallback, and the STEP writer. After either, every solid is measured again. Kept by the solid object itself,
+        which stays alive while kept, so no other solid can take its place. With FLATFACE_CHECK_REUSE=1 a solid that
+        would be answered from here is measured again and must give the same.\"\"\"
+        import copy
+
+        known = measured.get(id(shape)) if not options else None
+        reusable = known is not None and known[0] is shape and known[1] == in_place_changes[0]
+        if reusable and not check_reuse:
+            return copy.deepcopy(known[2])
+        metrics = measured_now(shape, **options)
+        if reusable and repr(known[2]) != repr(metrics):
+            message = f'reused metrics differ from the ones worked out again: {known[2]!r} != {metrics!r}'
+            sys.stderr.write('FLATFACE_CHECK_REUSE: ' + message[:2000] + '\\n')
+            raise AssertionError(message)
+        if not options:
+            measured[id(shape)] = (shape, in_place_changes[0], copy.deepcopy(metrics))
+        return metrics
+
+    directory = data['_report_path'].parent
+"""),
+            ("""    from .converter import name_step_product
+
+    with BytesIO() as payload:
+        writer = STEPControl_Writer()
+""",
+             """    from .converter import name_step_product
+    from .rebuild_kernel import in_place_changes
+
+    in_place_changes[0] += 1          # the writer's shape processing works on the solid itself (seen: faces' Checked flags)
+    with BytesIO() as payload:
+        writer = STEPControl_Writer()
+"""),
+        ],
+        'flatface/rebuild_kernel.py': [
+            ("""def fuse_and_unify(pieces, fuzzy=0.0):
+""",
+             """# How many times something may have changed, in place, a solid it was given: the destructive fuses below, and the STEP
+# writer (rebuild._unchecked_step_bytes). Whoever keeps what it measured of a solid measures it again once this moves.
+in_place_changes = [0]
+
+
+def fuse_and_unify(pieces, fuzzy=0.0):
+"""),
+            ("""        else:                         # all at once failed: join the pieces one at a time instead
+            for piece in pieces[1:]:
+""",
+             """        else:                         # all at once failed: join the pieces one at a time instead
+            in_place_changes[0] += 1  # these fuses run destructive: they may loosen tolerances inside the pieces
+            for piece in pieces[1:]:
+"""),
+        ],
+    },
+    'pipe-uv': {
+        'flatface/rebuild_pipes.py': [
+            ("""import math
+
+import numpy as np
+
+PIPE = True """,
+             """import math
+import os
+
+import numpy as np
+
+PIPE = True """),
+            ("""EXACT_PIPE_MM = 2e-8            # the surface and its edges stay this close to the true pipe and contact curves
+""",
+             """EXACT_PIPE_MM = 2e-8            # the surface and its edges stay this close to the true pipe and contact curves
+_CHECK_REUSE = os.environ.get('FLATFACE_CHECK_REUSE') == '1'   # a projection kept per point is worked out again
+"""),
+            ("""    def __init__(self, surface, iso, error, trail):
+        self.surface, self.iso, self.error, self.trail = surface, iso, error, trail
+        self.w_of = (0.0, 1.0)
+""",
+             """    def __init__(self, surface, iso, error, trail):
+        self.surface, self.iso, self.error, self.trail = surface, iso, error, trail
+        self.w_of = (0.0, 1.0)
+        self._uv = {}                   # a point's exact coordinates -> where it lies on the surface (see uv)
+"""),
+            ("""    def uv(self, point):
+        from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+        from OCP.gp import gp_Pnt
+
+        projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*(float(value) for value in point)), self.surface)
+        if projection.NbPoints() == 0:
+            return None
+        u, v = projection.LowerDistanceParameters()
+        return float(u), float(v)
+""",
+             """    def uv(self, point):
+        \"\"\"Where on the surface the point of it nearest `point` lies, (u, v), or None.
+
+        Kept per point, by its exact coordinates. The surface is never changed once made, and the projection depends
+        only on it and the point. This geometry is kept from one attempt of the STL-surface route to the next
+        (rebuild_patches._assemble's pipe_geometry), and each round projects the same corners and edge points again:
+        they give what they gave the first time. With FLATFACE_CHECK_REUSE=1 a kept point is projected again and must
+        give the same.\"\"\"
+        from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+        from OCP.gp import gp_Pnt
+
+        key = np.asarray(point, dtype=float).tobytes()
+        if key in self._uv and not _CHECK_REUSE:
+            return self._uv[key]
+        projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*(float(value) for value in point)), self.surface)
+        if projection.NbPoints() == 0:
+            found = None
+        else:
+            u, v = projection.LowerDistanceParameters()
+            found = float(u), float(v)
+        if key in self._uv and repr(self._uv[key]) != repr(found):
+            import sys
+            message = f'reused projection differs from the one worked out again: {self._uv[key]!r} != {found!r}'
+            sys.stderr.write('FLATFACE_CHECK_REUSE: ' + message + '\\n')
+            raise AssertionError(message)
+        self._uv[key] = found
+        return found
+"""),
+        ],
+    },
     'native-winding': {
         'flatface/rebuild_kernel.py': [
             ("""def winding_number(triangles, points):
@@ -483,6 +624,7 @@ def patched(text, pairs, name='rebuild_patches.py'):
 
 
 ALL_STEPS = ['tiers', 'place', 'outline', 'lock']        # 'winding' on request: threads gave no measurable gain
+METRICS_STEPS = ['metrics', 'pipe-uv']                     # the next candidates, on top of the 0.6.1 set
 
 
 def main():

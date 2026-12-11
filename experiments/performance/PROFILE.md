@@ -438,8 +438,10 @@ output and a clear gain?
 
 **Looked at and left out:**
 - `shape_metrics` measures a shape when it is made and again in the final check (184 calls, 66 s). Reusing the first
-  result is not safe: OpenCascade's bounding box uses a face's triangulation when the face has one, and the
-  comparison meshes the shape between the two calls.
+  result looked unsafe here, because OpenCascade's bounding box can use a face's triangulation and the comparison
+  meshes the shape between the two calls. That was wrong (corrected 2026-12-10): `volume_exact` asks for the bounds
+  without triangles (`BRepBndLib.AddOptimal(shape, box, False, False)`), and the comparison removes the triangles it
+  adds. The reuse is prototyped in `ENGINE-0.6.1.md`, section 7.
 - The 51 STEP writes for 27 parts are of different shapes: the check, sections-only and the constructed attempt.
   Nothing is written twice.
 - The real costs are the STL-surface route's rounds (178 of 200 assemblies rejected), `_fit_stack` (44,925 calls,

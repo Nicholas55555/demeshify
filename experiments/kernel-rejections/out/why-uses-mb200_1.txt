@@ -1,0 +1,11 @@
+weld: {'collapsed': 1, 'skipped_link': 0, 'skipped_flip': 0, 'largest_move_mm': 0.0012333250911430635, 'shortest_mm': 0.0012333250911430635}
+assembly 5: An edge of the surface is not shared by exactly two faces.
+1 straight edges used other than twice; 4561 faces made; 7 vertices passed only by the shares: [905, 724, 3285, 3284, 2131, 2201, 3987]
+  edge (3987, 3988) used 1x, length 1014.938 um, at [-75.4768, 149.4925, 34.7268]
+    triangles on it (index, owner): [(13584, 'band 4'), (14104, 'flat 278')]
+    faces made holding it: [('end', 5)]
+    nearest relaxed vertices: [(3987, 0.0), (3284, 44.5935), (3285, 44.8432)]
+    triangle 13584: position 4 is band number 5 (cylinder)
+    band 5 (cylinder) run: kind arc, facets True, other -1, beyond 278, closed False, 2 vertices [3988, 3987]
+    flat 278 run: other 2522 (band number 5), closed False, 8 vertices [4036, 4014, 4002, 3987, 3988, 4003, 4015, 4038]; key in arcs True; as an end: []; kept None
+bands numbered: [1, 2, 3, 4, 5] ... flats: 2518

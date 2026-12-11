@@ -9,8 +9,9 @@ mod distance;
 mod fits;
 mod linalg;
 mod loops;
+mod winding;
 
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -139,6 +140,36 @@ fn region_loops(faces: PyReadonlyArray2<'_, i64>, ids: Vec<i64>) -> PyResult<Opt
     loops::region_loops(&view, &ids).map_err(|id| PyIndexError::new_err(format!("no triangle {id}")))
 }
 
+/// rebuild_kernel.winding_number, bit for bit: the generalised winding number of each point with respect to an
+/// (n, 3, 3) array of triangles (about 1 inside the solid, about 0 outside). The points are worked out side by
+/// side; each one in NumPy's own order of operations (see winding.rs).
+#[pyfunction]
+fn winding_numbers<'py>(
+    py: Python<'py>,
+    triangles: PyReadonlyArray3<'py, f64>,
+    points: PyReadonlyArray2<'py, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let view = triangles.as_array();
+    let shape = view.shape();
+    if shape[1] != 3 || shape[2] != 3 {
+        return Err(PyValueError::new_err(format!("expected (n, 3, 3) triangles, got {:?}", shape)));
+    }
+    let corners: Vec<[[f64; 3]; 3]> = view
+        .outer_iter()
+        .map(|t| {
+            [
+                [t[[0, 0]], t[[0, 1]], t[[0, 2]]],
+                [t[[1, 0]], t[[1, 1]], t[[1, 2]]],
+                [t[[2, 0]], t[[2, 1]], t[[2, 2]]],
+            ]
+        })
+        .collect();
+    let places = points3(&points)?;
+    let numbers: Vec<f64> =
+        py.detach(|| places.par_iter().map(|point| winding::winding_number(&corners, point)).collect());
+    Ok(numbers.into_pyarray(py))
+}
+
 /// Threads rayon uses for parallel kernels in this process.
 #[pyfunction]
 fn threads() -> usize {
@@ -160,6 +191,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(fit_circle, module)?)?;
     module.add_function(wrap_pyfunction!(refine_cylinder, module)?)?;
     module.add_function(wrap_pyfunction!(region_loops, module)?)?;
+    module.add_function(wrap_pyfunction!(winding_numbers, module)?)?;
     module.add_function(wrap_pyfunction!(threads, module)?)?;
     module.add_function(wrap_pyfunction!(set_threads, module)?)?;
     module.add_class::<Surface>()?;

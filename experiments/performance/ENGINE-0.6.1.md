@@ -168,8 +168,14 @@ quiet slot.
 - Magazine_body_200mm_1 went from 413 to 431 s, which shows how loud the noise is.
 
 **The whole 0.6.1 set** is these steps plus `flatface-face-kinds.patch` (moved to 0.6.1 on 2026-12-10). The two
-patches apply in either order. Its check (`local/engines/v061-f`, `local/verify-061f.sh`: 27 parts, 28 fixtures, the
-suite) is running.
+patches apply in either order. Checked as one set (`local/engines/v061-f`, `local/verify-061f.sh`, 19:21-19:59):
+- 27 of 27 parts and 28 of 28 fixtures: STEP byte-identical, and every report the same in order (but for the
+  module's version string, as above);
+- full suite, 188 tests OK.
+- Both patches applied to a fresh copy of live 0.6.0 give exactly the four Python files and the native sources that
+  were checked.
+
+This also covers the face-kinds change on the 11 long parts, which its own check (16 parts) had left out.
 
 ## 4. What a part's time depends on in the app
 
@@ -208,6 +214,7 @@ longer of those two chains, plus the check. In v0.5.16's profile (one process, q
      rebuild. It also needs proof that nothing between the calls changes a solid in place: the comparison only adds
      triangulation, the splice's booleans are non-destructive, `merge_faces` works on a copy.
    - Expected: about a third of those 95 s. The files are shared (`volume_exact.py`, `rebuild.py`).
+   - **Prototyped after 0.6.1: section 7.** Measured: 17 s of wall time (25 s CPU) over the 27 parts.
 4. **`_fit_stack`** (now most of the planning: 11.5 of 15.5 s on Right magazine). Caching it is not sound: its
    `peek` fits other stacks on demand, and fits rewrite shared outline runs. The possible route is replaying the
    previous attempt's fits for the stacks at the head of the queue whose inputs, and their neighbours' inputs, have
@@ -302,3 +309,272 @@ them (its `refused` list is empty).
 - `_feature_sizes` counts that height on purpose: a vertex's tolerance must not reach an edge it is not joined to.
   So a fix either states a smaller gap at such a vertex (the sag near it, not the chord's largest) or keeps the cut
   away from slivers.
+
+## 7. After 0.6.1: each solid measured once (`shape_metrics`)
+
+The first candidate after the 0.6.1 set, on top of it (asked for on 2026-12-10).
+
+**What repeats.** In `_build`, `volume_exact.shape_metrics` measures a solid when a route makes it, and the final
+check measures the chosen candidate again. The splice also measures its result twice in a row: once to make sure it
+is valid, once for its face count. Recorded on the 0.6.1 set (`harness/metrics_repeats.py`, `local/metrics-repeats.sh`;
+CPU and wall per call, on a shared machine):
+
+| | 27 parts | 28 fixtures |
+|---|---|---|
+| measurements in `_build` | 146: 94.1 s CPU | 93: 1.4 s CPU |
+| the same solid measured again | 40: 24.7 s CPU, 17.4 s wall | 30: 0.6 s CPU, 0.4 s wall |
+| of which in the final check | 27: 15.6 s CPU, 10.7 s wall | 28 |
+| of which the splice's second | 13: 9.1 s CPU, 6.7 s wall | 2 |
+
+- The largest repeats are on Magazine_body (5.1 s CPU, 3.1 s wall), Magazine_body_200mm_1 (3.0, 2.0), arm (2.8, 2.6),
+  Right magazine (2.5, 1.9) and trigger (2.2, 1.4).
+- The measurement's validity check runs on all threads, so less wall time is saved than CPU.
+- The recorder only reads: its 55 results are byte-identical to the baseline's.
+
+**Why reusing a measurement is sound.**
+- The metrics (volume, exact bounds, the validity verdict, the counts and genera) depend on a solid's geometry,
+  tolerances, topology and stored triangles. The bounds are asked for without triangles
+  (`AddOptimal(shape, box, False, False)`), and so is the volume (`VolumeProperties(..., UseTriangulation=False)`).
+  The validity check does judge stored triangles, which is why `tessellate` removes them again.
+- Between two measurements of one solid in `_build`:
+  - The comparison meshes it and removes the triangles again (`tessellate`, in a `finally`). That also clears its
+    faces' Checked flags, which the measurement does not read. On three results (013, 004, 024), that flag is all
+    that changes, tolerances included.
+  - The splice and the repair cut it in the kernel's non-destructive mode, and `merge_faces` works on a copy.
+  - Nothing calls a shape mutator on it (`Reverse`, `Move`, `Location`, `Orientation`).
+- Two things can change more of a solid they are given:
+  - `fuse_and_unify`'s fallback, when the all-at-once fuse fails. It fuses one piece at a time in the kernel's
+    default, destructive mode, which may loosen tolerances inside the pieces. The pieces of a splice or a repair
+    share faces and edges with the measured candidates they came from.
+  - The STEP writer runs its shape processing on the solid itself. On the three results it cleared the faces' Checked
+    flags, as meshing does, and nothing else. Nothing promises it never does more.
+- So the prototype counts both in `rebuild_kernel.in_place_changes`. A measurement is reused only while that count
+  has not moved since it was taken.
+- On the 55 files the guard never had to act. No destructive fuse ran. No STEP was written between two
+  measurements of one solid: the sections-only file is written only when the section body goes on to repair, and
+  then the repaired solid is the one checked. So the guard costs nothing here.
+
+**The prototype** (the `metrics` step of `prototypes/engine-061/make_prototype.py`, `local/engines/v061-h`):
+- `_build` wraps `shape_metrics`. A solid measured again, with no options either time and no in-place change since,
+  gets a copy of what it gave the first time.
+- Measurements are kept by the solid object itself, for one rebuild only. The object stays alive while kept, so no
+  other solid can take its id.
+- `FLATFACE_CHECK_REUSE=1` measures every solid it would have reused, and stops on any difference.
+- `patches/flatface-metrics-reuse.patch` applies after `flatface-engine-0.6.1.patch` and `flatface-face-kinds.patch`.
+  On a fresh copy of the live 0.6.0 it gives exactly `v061-h`'s files.
+- A first version without the guard (`local/engines/v061-g`) was proven byte-identical too. The guard came from
+  checking why that held.
+
+**Same results.**
+- `v061-g` (no guard; `local/verify-061g.sh`, 20:35-21:56): 27 of 27 parts and 28 of 28 fixtures, check on and off.
+  STEP files byte-identical, and every report the same in order, but for the compiled module's version string.
+  No check messages; suite 188 OK twice (normal and with the check).
+- `v061-h` (with the guard; `local/verify-061h.sh`, 22:40-00:04): the same. 27 of 27 parts and 28 of 28 fixtures,
+  check on and off, STEP files byte-identical and every report the same but for the version string. No check
+  messages; suite 188 OK twice, on exactly `v061-h`'s files.
+
+**Memory.** Kept solids stay alive until `_build` returns. The worker's peak working set did not move: on the 27
+parts, 11 higher and 16 lower than on the 0.6.1 set, 23 MB lower in all, the largest rise 6.7 MB.
+
+**Gain.** 17 s of wall time (25 s CPU) over the 27 parts' rebuilds, about 1% of their time, and up to 3 s on one
+part. Both repeats come after the two chains have joined (the splice, then the check), so in the app they are on
+the worker's path and the saving carries over.
+
+## 8. After 0.6.1: the two harder candidates, and a fillet's projections
+
+**Where a rejected round's assembly goes.** Traced on left magazine rear (016) and Right magazine rear (023) with
+`harness/assemble_costs.py`: `sys.setprofile` only while `_assemble` runs, self time per line and per call made
+there. cProfile does not serve here: on Python 3.12 it loses its call stack in this engine, and its profile of Right
+magazine has no `_assemble` at all.
+- Nearly all of the assembly time is in rounds that are thrown away: 94% on 016 (17 of 18 rounds), 95% on 023 (27 of
+  28).
+- On 016 one call stands out: `PipeGeometry.uv`, the projection of a point onto a rolling-ball fillet's B-spline
+  surface (`GeomAPI_ProjectPointOnSurf`, 1.8 to 6.8 ms a call), from `pipe_face`.
+- On 023, which has no fillets, the time is spread over hundreds of edges a round, a few hundred microseconds each:
+  the curve of each edge on its surface (`on_edges`, `Geom2dAPI_Interpolate`), its gap (`curve_gap`), small
+  least-squares solves (`on_both`), the kernel's check of each face.
+
+**Reusing curved faces from one round to the next: not byte-identical.**
+- Faces share their vertices and edges, and each face changes them as it is built: `UpdateEdge` adds its curve on
+  the face to each shared edge, `UpdateVertex` raises a vertex's tolerance to the largest any face needs.
+- A face kept from an earlier round would bring that round's edges and tolerances into this one, so the solid would
+  differ.
+- What is left is keeping pure computations by their exact inputs. Outside the fillets they cost about as much as
+  the key would (sub-millisecond each), and each would need its own proof. On parts without fillets the saving left
+  is fewer rounds: the corner-solver's fixes, which change results.
+
+**Replaying `_fit_stack` from the previous attempt: not provable at a reasonable cost.**
+- A fit reads the per-vertex arrays `users` and `size`, the corners other stacks fixed in this attempt (`fixed`,
+  `soft`, `loci`), the shared corners, and other stacks' fits through `peek`.
+- It writes outline runs, `loci` and the shared corners.
+- A sound key would have to cover every entry it reads, beyond its own stack's vertices: an audit of about 1,170
+  lines, or proxies that record each read of a NumPy array. Neither is worth the most it could save (a share of
+  `_fit_stack`'s 90 s over the 27 parts). Left alone.
+
+**A fillet's projections, kept per point** (the `pipe-uv` step, `local/engines/v061-i`,
+`patches/flatface-pipe-projections.patch`):
+- `rebuild_patches._assemble` keeps a fillet's `PipeGeometry` from one attempt to the next (`pipe_geometry`). Each
+  round projects the same corners and edge points onto its surface again.
+- `uv` now keeps each projection by the point's exact coordinates, on the geometry object.
+- Sound because:
+  - the surface and the contact curves are never reassigned once made (only `geometry.pipe` is);
+  - nothing in the engine changes a B-spline in place (no `SetPole`, `UReverse`, `Transform`, knot insertion);
+  - the projection depends only on the surface and the point;
+  - the answer is an immutable tuple, or None.
+- `FLATFACE_CHECK_REUSE=1` projects a kept point again and stops on any difference.
+- Measured with `harness/pipe_uv_repeats.py` on the three parts with fillets (no other part has any):
+
+| part | projections | their time | repeats | time a memo saves | assembly | rebuild |
+|---|---|---|---|---|---|---|
+| left magazine front (015) | 222 | 0.45 s | 157 | 0.32 s | 2.6 s | 33.4 s |
+| left magazine rear (016) | 5,634 | 14.7 s | 5,459 | 14.1 s | 30.9 s | 85.7 s |
+| Left magazine (017) | 4,120 | 11.3 s | 3,974 | 10.8 s | 26.6 s | 83.3 s |
+
+- About 25 s over the 27 parts, 13 to 16% of the rebuild on 016 and 017 (shared machine). There the STL-surface route
+  is the longer of the worker's two chains (section 4), so in the app the part is that much shorter.
+- The patch touches only `flatface/rebuild_pipes.py`, which no 0.6.1 patch changes: it applies in any order.
+- Checked on the three parts (`local/runs/v061i-check3`, `v061i-3`): byte-identical to the baseline with
+  `FLATFACE_CHECK_REUSE=1` and without, every report the same but for the compiled module's version string, no check
+  messages.
+- Measured on `v061-i` (shared machine, beside another run), against the 0.6.1 set:
+  - left magazine rear: assembly 30.9 to 16.5 s, rebuild 85.7 to 70.3 s;
+  - Left magazine: assembly 26.6 to 16.3 s, rebuild 83.3 to 74.8 s;
+  - left magazine front: 33.4 to 32.2 s.
+- **Same results** (`local/verify-061i.sh`, 00:05-01:25 on 2026-12-11, every step in `local/engines/v061-i`):
+  - 27 of 27 parts and 28 of 28 fixtures give byte-identical STEP files, the same STL-surface facts and the same
+    result facts, with `FLATFACE_CHECK_REUSE=1` and without.
+  - Every report is the same but for the compiled module's version string, and there are no check messages.
+  - The suite passes 188 tests twice, normally (526 s) and with the check (521 s), on exactly `v061-i`'s files. Its
+    logs are the same as `v061-h`'s apart from the folder name and the times. The two tracebacks in them come from
+    tests that make a route fail on purpose.
+- In those runs (shared machine), against `v061-h`'s: assembly went from 34.1 to 14.7 s on left magazine rear and from
+  23.9 to 15.5 s on Left magazine. Whole-rebuild times on this machine moved by up to 20 s on parts this step does not
+  touch, so the clean figure waits for a quiet machine. The fixed figure is the recorder's: 9,590 repeated projections,
+  25.3 s.
+
+## 9. In the live tree (2026-12-11)
+
+The user said "Yes, prepare 0.6.1". At the coordinator's request, the four patches went into the live tree at 02:42 on
+2026-12-11, in this order: face-kinds, engine-0.6.1, metrics-reuse, pipe-projections. `scripts/build_native.py` then
+rebuilt `flatface/_native` from the patched `native/`. The version string is unchanged; it comes with the release.
+
+- **Backup and undo:** `local/backup-live-0.6.0-2026-12-11/` holds the live `flatface/`, `native/src`, the Cargo
+  files and `scripts/` from before the merge, with their hashes. `UNDO.md` there gives the steps back, and
+  `MERGE-LOG.md` what was done and checked. These exist only on the machine that did it.
+- **The live tree is `v061-i`:**
+  - Of the 40 files in `flatface/`, 39 are byte-identical to `v061-i`'s.
+  - The 40th, the rebuilt `.pyd`, has `v061-i`'s size, section layout, code (`.text`), `.data`, `.pdata` and `.reloc`
+    byte for byte. 22 bytes of `.rdata` (the CodeView record's GUID, the debug time stamps) and 2 header bytes (time
+    stamp, checksum) differ: the stamps a linker writes per build.
+  - The Rust crate (6 sources and the 2 Cargo files) is byte-identical to `local/native-061`, the crate `v061-i`'s
+    `.pyd` was built from. The 9 app modules are byte-identical too.
+  - So the `v061-i` proof applies to the live tree: 27 parts and 28 fixtures byte-identical, and the suite.
+- **The suite on the live tree** (02:43-02:51): 188 tests OK in 462 s. The log equals `v061-i`'s apart from folder
+  paths and the time. The run changed no file of the live tree.
+- **With the corner-solver's weld on top** (in the live tree since 02:58; its proof: the live tree gives the weld-only
+  engine's results on 27 parts and 28 fixtures, suite 192 OK), checked with every reuse guard on
+  (`local/runs/live061-check4`, 03:33-03:38):
+  - Parts: left magazine front, left magazine rear, Left magazine and Magazine_body, on the live tree with
+    `FLATFACE_CHECK_REUSE=1`.
+  - Two processes per part, so the STL-surface route ran in the helper on the arrays it was handed. The helper
+    was used on all four.
+  - The STEP DATA sections are byte-identical to the weld-only record (`kernel-rejections/out/weld2`), with no
+    check message.
+  - The weld collapsed 5 micro-edges on each fillet part, so the memos and the projections ran on welded meshes.
+- **The patches no longer apply** to the live tree, which now holds them. `make_owner_patches.py` stops on these
+  groups for the same reason (the text they change is gone).
+
+**What the four save, together** (`run_engine_profiles.py`, in-process, one worker, the 27 parts; every run on a
+shared machine, so the differences between runs carry several percent of noise):
+
+| run | when | rebuild wall | rebuild CPU | assembly | `shape_metrics` |
+|---|---|---|---|---|---|
+| live 0.6.0 (`v060-base-parts`) | 2026-12-10 16:56-17:29 | 1,826 s | 2,388 s | 159 s | 95 s |
+| the 0.6.1 set (`v061f-parts`) | 19:21-19:46 | 1,393 s (-24%) | 2,019 s (-15%) | 175 s | 93 s |
+| + metrics reuse (`v061h-parts`) | 23:11-23:37 | 1,401 s | 2,050 s | 164 s | 72 s |
+| + pipe projections (`v061i-parts`) | 2026-12-11 00:33-00:57 | 1,309 s (-28%) | 1,964 s (-18%) | 141 s | 75 s |
+
+- The two later steps save little in total (the recorders: 17 s and 25 s of wall time), less than this machine's
+  run-to-run noise on the long parts. Magazine_body alone moved from 252.9 to 243.9 to 224.6 s across the last three
+  runs.
+- Their effect shows on the parts they act on: left magazine rear's rebuild went from 95.1 to 82.9 to 61.1 s.
+- In the app, a part runs its two chains in two processes, so its time is the longer chain plus the check
+  (section 4). These in-process totals are an upper bound on what the app gains.
+
+## 10. The clean timing for the 0.6.1 release notes (prepared 2026-12-11)
+
+**What is compared.** 0.6.0 is the live tree as backed up just before the merge (`local/engines/v060-release`: the
+backup's `flatface/` and `scripts/`, with the app modules 0.6.1 does not change). 0.6.1 is a copy of the live tree
+taken when the run starts: the speedups and the corner-solver's weld. The copy is checked file for file against the
+live tree, and both engines' hashes are kept with the run.
+
+**How.** `local/timing-061.sh` runs `harness/ab_timing.py` on the 27 real parts. Each part runs as the desktop app runs
+it:
+- Each engine has one warm worker and one warm helper, from its own `worker_pool` and `helper_pool`. They are started
+  before the first part, as the app starts them when STLs are chosen, and are warm before every part. A process start
+  is never timed.
+- The release benchmark's options: max deviation 0.1 mm, 150,000 triangles, 600 s, 4,096 MiB. Workers and threads
+  are the rebuild's own.
+- The two engines take turns on each part: A then B, then B then A on the next part. A slow drift of the machine
+  falls on both.
+- **Wall:** the engine's own benchmark measure (`scripts/Benchmark-Rebuild.py`, `run_desktop`), from handing the part
+  to the warm worker until it is over, with its report and STEP written.
+- **CPU:** user plus kernel time of the engine's job object over the same stretch: the worker, the helper and
+  anything they start. Each job held six processes in the dry run: the server, the worker and the helper, each with
+  its console host.
+- **Machine state**, at the start and the end: the Python processes besides the run's own (what each runs, without
+  paths), free commit and physical memory, CPU load over 5 s, and the power plan.
+- The longest parts go first: 007, 006, 024, 017, 012, 023, 016, then the rest. A run stopped early still has the big
+  parts and the fillet parts. The driver starts no new part after 55 minutes, and waits while less than 4 GB of
+  commit is free.
+
+**Expected length:** about 41 minutes for all 27 parts on both engines, plus about a minute to warm up. This is
+estimated from the profiles' stage times, with the STL-surface route beside the worker's chain. The largest recorded
+memory peak is about 1 GiB per worker, well under the benchmark's 4,096 MiB limit.
+
+**Dry run** (03:09, 2 small parts, on a busy machine with 16 other Python processes): it works end to end.
+`local/runs/ab-dryrun-20261211-0309` holds the outputs; the numbers there are not timings.
+
+**Result** (03:40-04:07 on 2026-12-11, `local/runs/ab-060-061-20261211-0340`). The machine was quiet: no other Python
+process at the start or the end, CPU 6-7% busy over 5 s from other programs, 16.6 GB of commit free, power plan
+Balanced, 16 logical CPUs, 31.4 GB.
+- **All 27 parts:** wall 914.8 s -> 708.2 s (**-22.6%**), CPU 1,873 s -> 1,579 s (**-15.7%**). The geometric mean of
+  the per-part ratios is 0.825.
+- **The 10 parts of 30 s or more:** -24.5% wall. **The other 17:** -13.2%.
+- **Faces:** 26,336 -> 25,665 (-671, on 6 parts), from the weld.
+- The weld's mesh pass costs 0.2-0.6 s on the large parts (+3.9 s over the 27). Part of the gain on the welded parts
+  may come from the weld, if it means fewer rejected rounds.
+- The gain is smaller than the in-process totals of section 9 (-28%) for two reasons. In the app, a part's STL-surface
+  route runs beside the worker's chain, so time saved on the shorter chain does not shorten the part. And those runs
+  shared the machine.
+
+| part | 0.6.0 s | 0.6.1 s | 0.6.1/0.6.0 | 0.6.0 CPU s | 0.6.1 CPU s | faces 0.6.0 | faces 0.6.1 | first | notes |
+|---|---|---|---|---|---|---|---|---|---|
+| 001 i6-30x30l | 3.6 | 4.1 | 1.14 | 10.3 | 10.1 | 155 | 155 | A |  |
+| 002 i6-30x30n | 2.0 | 2.1 | 1.06 | 4.6 | 4.0 | 75 | 75 | B |  |
+| 003 HP_OfficeJet_9020_Tray_Extension_v1 | 1.1 | 1.1 | 1.00 | 1.7 | 1.6 | 37 | 37 | A |  |
+| 004 Hebel | 4.6 | 4.3 | 0.93 | 7.6 | 8.4 | 220 | 220 | A |  |
+| 005 Hebelhalter | 7.2 | 6.6 | 0.92 | 12.4 | 13.5 | 717 | 717 | B |  |
+| 006 Magazine_body | 143.3 | 110.4 | 0.77 | 386.9 | 355.1 | 5032 | 5032 | B |  |
+| 007 Magazine_body_200mm_1 | 172.6 | 167.8 | 0.97 | 428.6 | 384.5 | 4965 | 4865 | A |  |
+| 008 Magazine_body_200mm_2 | 19.9 | 18.0 | 0.90 | 42.3 | 40.8 | 274 | 274 | B |  |
+| 009 Magazine_lock | 1.0 | 1.1 | 1.05 | 1.5 | 1.7 | 24 | 24 | B |  |
+| 010 pikatinirail | 8.6 | 7.5 | 0.87 | 14.3 | 14.5 | 60 | 60 | B |  |
+| 011 pikatinirail_lang | 11.1 | 9.6 | 0.87 | 19.7 | 19.0 | 88 | 88 | A |  |
+| 012 arm | 71.3 | 61.5 | 0.86 | 113.7 | 103.7 | 95 | 95 | A |  |
+| 013 Buckle | 4.1 | 3.9 | 0.96 | 7.9 | 6.9 | 75 | 75 | B |  |
+| 014 Compressed_slider | 9.5 | 8.5 | 0.89 | 14.6 | 12.7 | 24 | 24 | A |  |
+| 015 left_magazine_front | 18.7 | 17.7 | 0.95 | 33.0 | 31.1 | 1926 | 1926 | B |  |
+| 016 left_magazine_rear | 53.4 | 24.9 | 0.47 | 94.1 | 55.2 | 498 | 385 | A |  |
+| 017 Left_magazine | 63.2 | 37.5 | 0.59 | 86.9 | 85.0 | 1536 | 1433 | B |  |
+| 018 Load_mechanism | 2.3 | 2.3 | 1.02 | 3.2 | 4.0 | 82 | 82 | A |  |
+| 019 Picatinny_Rail__v1 | 12.8 | 9.9 | 0.78 | 23.0 | 21.4 | 178 | 178 | A |  |
+| 020 Picatinny_Rail_front | 19.2 | 14.8 | 0.77 | 32.9 | 30.5 | 66 | 66 | A | A: restarted [1, 0] |
+| 021 Picatinny_Rail_rear | 45.9 | 30.4 | 0.66 | 75.7 | 62.2 | 120 | 120 | A |  |
+| 022 Right_magazine_front_ | 22.4 | 18.7 | 0.83 | 52.9 | 45.2 | 1993 | 1993 | A |  |
+| 023 Right_magazine_rear | 56.3 | 31.2 | 0.55 | 107.0 | 66.4 | 691 | 614 | B |  |
+| 024 Right_magazine | 70.8 | 42.1 | 0.59 | 145.3 | 68.3 | 1633 | 1618 | A |  |
+| 025 slide_block | 39.8 | 35.3 | 0.89 | 80.6 | 73.1 | 3012 | 3012 | B |  |
+| 026 trigger | 39.4 | 29.3 | 0.74 | 58.4 | 50.0 | 2613 | 2350 | B |  |
+| 027 washer | 10.9 | 7.6 | 0.70 | 14.1 | 10.2 | 147 | 147 | B |  |
+| **all 27** | **914.8** | **708.2** | **0.77** | **1,873.2** | **1,578.9** | | | | |

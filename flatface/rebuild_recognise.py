@@ -31,6 +31,9 @@ DOMINANT_AREA_RATIO = 5.0       # a flat this much larger than each gently creas
 NORMAL_NOISE_TAN = 0.25         # a triangle whose normal float32 noise can turn this far (14 degrees: a needle a few
                                 # tenths of a micrometre high) is judged by its corners alone where a test asks its
                                 # normal to agree within 30 degrees
+WELD_MM = 0.002                 # edges shorter than this are collapsed as the mesh is read (flatface.weld): CAD exports
+                                # leave pairs of vertices micrometres apart where two patches meet, and the kernel calls
+                                # such an edge too short beside the gaps the STL-surface route states at its ends
 
 FLAT, CYLINDER, UNNAMED = 0, 1, 2
 
@@ -38,14 +41,15 @@ FLAT, CYLINDER, UNNAMED = 0, 1, 2
 # ----------------------------------------------------------------------------- mesh
 
 def load_mesh(path, scale=1.0):
-    """Read an STL, weld identical coordinates, drop triangles that collapsed, scale to millimetres.
+    """Read an STL, weld identical coordinates, drop triangles that collapsed, scale to millimetres, then collapse
+    edges shorter than WELD_MM.
 
     3MF, OBJ, PLY, AMF and faceted STEP or IGES files go to mesh_formats, which gives the same mesh (`scale` only
     for OBJ and PLY: the others state their own units) and adds what the file says about itself to the facts."""
     from .mesh_formats import format_of, load_mesh as load_other
 
     if format_of(path) not in (None, 'stl'):
-        return load_other(path, scale)
+        return _welded(*load_other(path, scale))
     with open(path, 'rb') as stream:
         try:
             raw = trimesh.load_mesh(stream, file_type='stl', process=False)
@@ -59,7 +63,18 @@ def load_mesh(path, scale=1.0):
     faces = inverse.ravel()[raw.faces]
     collapsed = (faces[:, 0] == faces[:, 1]) | (faces[:, 1] == faces[:, 2]) | (faces[:, 0] == faces[:, 2])
     mesh = trimesh.Trimesh(vertices=vertices * scale, faces=faces[~collapsed], process=False)
-    return mesh, {'triangles_in_file': int(len(raw.faces)), 'collapsed_triangles': int(collapsed.sum())}
+    return _welded(mesh, {'triangles_in_file': int(len(raw.faces)), 'collapsed_triangles': int(collapsed.sum())})
+
+
+def _welded(mesh, facts):
+    """The mesh with its edges shorter than WELD_MM collapsed (flatface.weld), and the facts with what that did."""
+    if WELD_MM <= 0:
+        return mesh, facts
+    from .weld import weld_micro_edges
+
+    welded, report = weld_micro_edges(mesh, WELD_MM)
+    return welded, {**facts, 'micro_edges_welded': report['collapsed'],
+                    'micro_weld_largest_move_mm': report['largest_move_mm']}
 
 
 def mesh_facts(mesh):

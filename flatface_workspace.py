@@ -2,7 +2,7 @@
 
 Self-contained: everything the app writes lives in its own folder, next to Demeshify.exe:
 
-    Demeshify-v0.6.0\\
+    Demeshify-v0.6.1\\
         Output\\                     one folder per run, named by date, time and part
             2026-12-08 21-04-55 left magazine rear\\
                 left magazine rear.step              the result
@@ -26,7 +26,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-VERSION_FOLDER = 'v0.6.0'
+VERSION_FOLDER = 'v0.6.1'
 LOGS_KEPT = 50
 SETTINGS_VERSION = 1
 

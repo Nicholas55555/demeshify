@@ -8,7 +8,7 @@ from them, so a hole is one cylindrical face you can select, offset or delete in
 program that opens STEP. Where it cannot prove a true surface, it keeps the mesh's own facets there, and it never
 saves a solid it has not measured against the mesh.
 
-Version 0.6.0, Windows x64. Formerly FlatFace Fusion. MIT licensed.
+Version 0.6.1, Windows x64. Formerly FlatFace Fusion. MIT licensed.
 
 ## How it works
 
@@ -31,8 +31,8 @@ Details, with what each step does and does not do: [docs/REBUILD_PROTOTYPE.md](d
 
 ## Download and run
 
-1. Download `Demeshify-Windows-x64-v0.6.0.zip` from the Releases page.
-2. Extract it to a short folder of its own, such as `Downloads\Demeshify-v0.6.0`, and double-click `Demeshify.exe`.
+1. Download `Demeshify-Windows-x64-v0.6.1.zip` from the Releases page.
+2. Extract it to a short folder of its own, such as `Downloads\Demeshify-v0.6.1`, and double-click `Demeshify.exe`.
    Keep the `_internal` folder beside it. The app runs offline and needs no Python or other installs. The EXE is not
    signed, so Windows may ask before it first runs.
 3. Choose a mesh with **Browse STL…** (several at once if you like), or a folder with **STL Folder…**, choose

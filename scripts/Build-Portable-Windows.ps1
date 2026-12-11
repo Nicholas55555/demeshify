@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+(\.\d+)?(-preview)?$')]
-    [string]$Version = '0.6.0',
+    [string]$Version = '0.6.1',
     [string]$ReleaseRoot = 'release',
     [string]$Python = 'python.exe'
 )

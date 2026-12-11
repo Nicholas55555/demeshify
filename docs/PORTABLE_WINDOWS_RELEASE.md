@@ -31,8 +31,8 @@ Use `-Python C:\Path\To\python.exe` to select a particular CPython installation
 when creating the venv. Use a fresh `.build-venv` when switching interpreters.
 The script runs the converter suite, freezes a windowed application with
 PyInstaller, checks for critical runtime files, then writes
-`release\Demeshify-Windows-x64-v0.6.0.zip`. The build-host Python for
-v0.6.0 was 3.12.13 and the Rust toolchain 1.100.1. The version used by a rebuild is recorded in
+`release\Demeshify-Windows-x64-v0.6.1.zip`. The build-host Python for
+v0.6.1 was 3.12.13 and the Rust toolchain 1.100.1. The version used by a rebuild is recorded in
 `DEPENDENCIES.txt`. Runtime libraries in `_internal` and the EXE must stay
 together in the extraction folder. The release includes seven STL examples, licenses,
 upstream sources for the copyleft components and a SHA-256 file manifest.

@@ -1,0 +1,62 @@
+--- a/flatface/rebuild_pipes.py
++++ b/flatface/rebuild_pipes.py
+@@ -15,6 +15,7 @@
+ from __future__ import annotations
+ 
+ import math
++import os
+ 
+ import numpy as np
+ 
+@@ -25,6 +26,7 @@
+ ACROSS_POINTS = 33              # points across the pipe, from one contact curve to the other
+ MAX_SCRAP = 6                   # a patch of at most this many triangles that lies on a pipe goes to it
+ EXACT_PIPE_MM = 2e-8            # the surface and its edges stay this close to the true pipe and contact curves
++_CHECK_REUSE = os.environ.get('FLATFACE_CHECK_REUSE') == '1'   # a projection kept per point is worked out again
+ 
+ 
+ class Pipe:
+@@ -391,6 +393,7 @@
+     def __init__(self, surface, iso, error, trail):
+         self.surface, self.iso, self.error, self.trail = surface, iso, error, trail
+         self.w_of = (0.0, 1.0)
++        self._uv = {}                   # a point's exact coordinates -> where it lies on the surface (see uv)
+ 
+     def param(self, which, point):
+         from OCP.GeomAPI import GeomAPI_ProjectPointOnCurve
+@@ -402,14 +405,32 @@
+         return float(projection.LowerDistanceParameter())
+ 
+     def uv(self, point):
++        """Where on the surface the point of it nearest `point` lies, (u, v), or None.
++
++        Kept per point, by its exact coordinates. The surface is never changed once made, and the projection depends
++        only on it and the point. This geometry is kept from one attempt of the STL-surface route to the next
++        (rebuild_patches._assemble's pipe_geometry), and each round projects the same corners and edge points again:
++        they give what they gave the first time. With FLATFACE_CHECK_REUSE=1 a kept point is projected again and must
++        give the same."""
+         from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+         from OCP.gp import gp_Pnt
+ 
++        key = np.asarray(point, dtype=float).tobytes()
++        if key in self._uv and not _CHECK_REUSE:
++            return self._uv[key]
+         projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*(float(value) for value in point)), self.surface)
+         if projection.NbPoints() == 0:
+-            return None
+-        u, v = projection.LowerDistanceParameters()
+-        return float(u), float(v)
++            found = None
++        else:
++            u, v = projection.LowerDistanceParameters()
++            found = float(u), float(v)
++        if key in self._uv and repr(self._uv[key]) != repr(found):
++            import sys
++            message = f'reused projection differs from the one worked out again: {self._uv[key]!r} != {found!r}'
++            sys.stderr.write('FLATFACE_CHECK_REUSE: ' + message + '\n')
++            raise AssertionError(message)
++        self._uv[key] = found
++        return found
+ 
+ 
+ def _occ_knots(knots):

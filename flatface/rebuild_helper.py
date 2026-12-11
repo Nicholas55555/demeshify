@@ -122,7 +122,10 @@ def _work(folder):
         mesh = trimesh.Trimesh(vertices=task['vertices'], faces=task['faces'], process=False)
         named = {}
         try:
-            shape, facts = build_on_mesh(mesh, task['found'], task['max_deviation'], named)
+            from .rebuild_kernel import unchanging
+
+            with unchanging(mesh):                    # the mesh does not change: trimesh need not check it each time
+                shape, facts = build_on_mesh(mesh, task['found'], task['max_deviation'], named)
         except LeftAlone as exc:
             status = {'status': 'left_alone', 'reason': str(exc) or type(exc).__name__}
         else:

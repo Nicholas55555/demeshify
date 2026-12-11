@@ -48,7 +48,7 @@ from flatface_volume_runtime import (
 from . import ConversionError
 from ._volume_runtime import run_worker
 
-VERSION = '0.6.0'
+VERSION = '0.6.1'
 UNIT_SCALE = {'mm': 1.0, 'in': 25.4, 'cm': 10.0, 'm': 1000.0}
 DEFAULT_OPTIONS = {
     'method': 'rebuild',
@@ -220,7 +220,9 @@ def _unchecked_step_bytes(shape, name=None):
     from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 
     from .converter import name_step_product
+    from .rebuild_kernel import in_place_changes
 
+    in_place_changes[0] += 1          # the writer's shape processing works on the solid itself (seen: faces' Checked flags)
     with BytesIO() as payload:
         writer = STEPControl_Writer()
         if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone
@@ -486,8 +488,38 @@ def _build(data, mesh, found, axis, options, source_path, helper=None):
     from .rebuild_helper import through_binary
     from .rebuild_recognise import PLANE_DISTANCE_MM
     from .rebuild_repair import LeftAlone, carve_whole, repair, splice
+    from .rebuild_kernel import in_place_changes
     from .rebuild_sections import build_body, fusion_script, write_dxf
-    from .volume_exact import shape_metrics
+    from .volume_exact import shape_metrics as measured_now
+
+    measured = {}                                     # id(solid) -> (that solid, in_place_changes then, its metrics)
+    check_reuse = os.environ.get('FLATFACE_CHECK_REUSE') == '1'
+
+    def shape_metrics(shape, **options):
+        """volume_exact.shape_metrics, kept for this rebuild: a solid measured again gives what it gave before.
+
+        The metrics depend on a solid's geometry, tolerances, topology and stored triangles. Between two of its
+        measurements here a solid is read, meshed with the triangles removed again (rebuild_kernel.tessellate; that
+        also clears its faces' Checked flags, which the measurement does not read), and cut or fused without being
+        changed (the kernel's non-destructive mode; merge_faces works on a copy). Two things may change more of a
+        solid they are given, and count in rebuild_kernel.in_place_changes: the destructive fuses of fuse_and_unify's
+        fallback, and the STEP writer. After either, every solid is measured again. Kept by the solid object itself,
+        which stays alive while kept, so no other solid can take its place. With FLATFACE_CHECK_REUSE=1 a solid that
+        would be answered from here is measured again and must give the same."""
+        import copy
+
+        known = measured.get(id(shape)) if not options else None
+        reusable = known is not None and known[0] is shape and known[1] == in_place_changes[0]
+        if reusable and not check_reuse:
+            return copy.deepcopy(known[2])
+        metrics = measured_now(shape, **options)
+        if reusable and repr(known[2]) != repr(metrics):
+            message = f'reused metrics differ from the ones worked out again: {known[2]!r} != {metrics!r}'
+            sys.stderr.write('FLATFACE_CHECK_REUSE: ' + message[:2000] + '\n')
+            raise AssertionError(message)
+        if not options:
+            measured[id(shape)] = (shape, in_place_changes[0], copy.deepcopy(metrics))
+        return metrics
 
     directory = data['_report_path'].parent
     limit = float(options['max_deviation_mm'])
@@ -890,7 +922,10 @@ def execute_rebuild(directory, options, *, analyze=False):
         else:
             helper = _start_helper(data, mesh, found, options)
             try:
-                status, step = _build(data, mesh, found, axis, options, source_path, helper)
+                from .rebuild_kernel import unchanging
+
+                with unchanging(mesh):                # the mesh does not change: trimesh need not check it each time
+                    status, step = _build(data, mesh, found, axis, options, source_path, helper)
             finally:
                 _stop_helper(data, helper, 'stopped when the rebuild ended')
         if _hash(source_path) != data['source']['sha256']:

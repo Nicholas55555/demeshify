@@ -16,10 +16,47 @@ import trimesh
 from . import native
 
 
+# --------------------------------------------------------------------- the mesh
+
+class unchanging:
+    """While a rebuild works on a mesh it does not change it. trimesh, though, checks a mesh's data (it hashes the
+    arrays) every time it hands out a cached property such as faces or face_normals: inside this block that check is
+    put off, and the cached values are handed out as they are. With FLATFACE_CHECK_REUSE=1 the block makes sure,
+    when it ends, that the mesh's data is what it was."""
+
+    def __init__(self, mesh):
+        cache = getattr(mesh, '_cache', None)
+        self.cache = cache if cache is not None and hasattr(cache, '__enter__') else None
+        self.mesh, self.before = mesh, None
+
+    def __enter__(self):
+        import os
+
+        if self.cache is not None:
+            if os.environ.get('FLATFACE_CHECK_REUSE') == '1':
+                self.before = hash(self.mesh._data)
+            self.cache.__enter__()
+        return self.mesh
+
+    def __exit__(self, *exc):
+        if self.cache is not None:
+            self.cache.__exit__(*exc)
+            if self.before is not None and hash(self.mesh._data) != self.before:
+                raise AssertionError('the mesh changed while its cached properties were trusted')
+        return False
+
+
 # --------------------------------------------------------------------- occupancy
 
 def winding_number(triangles, points):
-    """Generalised winding number: about 1 inside the solid, about 0 outside. No grid involved."""
+    """Generalised winding number: about 1 inside the solid, about 0 outside. No grid involved.
+
+    With the compiled kernels the points are worked out there, side by side, each in this function's own order of
+    operations (native/src/winding.rs), so the numbers are the same to the last bit."""
+    kernels = native.kernels
+    if kernels is not None and hasattr(kernels, 'winding_numbers') and len(points):
+        return kernels.winding_numbers(np.ascontiguousarray(triangles, dtype=float),
+                                       np.ascontiguousarray(np.asarray(points, dtype=float).reshape(-1, 3)))
     out = np.empty(len(points))
     for index, point in enumerate(points):
         a, b, c = (triangles[:, k] - point for k in range(3))
@@ -150,6 +187,11 @@ def self_check(shape):
     return check
 
 
+# How many times something may have changed, in place, a solid it was given: the destructive fuses below, and the STEP
+# writer (rebuild._unchecked_step_bytes). Whoever keeps what it measured of a solid measures it again once this moves.
+in_place_changes = [0]
+
+
 def fuse_and_unify(pieces, fuzzy=0.0):
     """Fuse solids and merge faces that lie on one surface.
 
@@ -171,6 +213,7 @@ def fuse_and_unify(pieces, fuzzy=0.0):
         if fuse.IsDone() and not fuse.Shape().IsNull():
             shape = fuse.Shape()
         else:                         # all at once failed: join the pieces one at a time instead
+            in_place_changes[0] += 1  # these fuses run destructive: they may loosen tolerances inside the pieces
             for piece in pieces[1:]:
                 step = BRepAlgoAPI_Fuse(shape, piece)
                 if not step.IsDone() or step.Shape().IsNull():
@@ -291,9 +334,31 @@ def merge_faces(shape, rounds=6, kept=()):
 
 
 def face_kinds(shape):
-    import cadquery as cq
+    """How many faces of each kind of surface the shape has, the kinds in the order they first appear.
 
-    return Counter(face.geomType().lower() for face in cq.Shape.cast(shape).Faces())
+    The same as cadquery's `Counter(face.geomType().lower() for face in cq.Shape.cast(shape).Faces())`, without
+    importing cadquery (1.6-1.8 s of CPU in each process that checks a result): its Faces() lists the faces of
+    TopExp.MapShapes in map order, and geomType() names each one from BRepAdaptor_Surface(face).GetType().
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import (GeomAbs_BezierSurface, GeomAbs_BSplineSurface, GeomAbs_Cone, GeomAbs_Cylinder,
+                             GeomAbs_OffsetSurface, GeomAbs_OtherSurface, GeomAbs_Plane, GeomAbs_Sphere,
+                             GeomAbs_SurfaceOfExtrusion, GeomAbs_SurfaceOfRevolution, GeomAbs_Torus)
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+    from OCP.TopTools import TopTools_IndexedMapOfShape
+
+    if shape.IsNull():
+        raise ValueError('Null TopoDS_Shape object')
+    names = {GeomAbs_Plane: 'plane', GeomAbs_Cylinder: 'cylinder', GeomAbs_Cone: 'cone', GeomAbs_Sphere: 'sphere',
+             GeomAbs_Torus: 'torus', GeomAbs_BezierSurface: 'bezier', GeomAbs_BSplineSurface: 'bspline',
+             GeomAbs_SurfaceOfRevolution: 'revolution', GeomAbs_SurfaceOfExtrusion: 'extrusion',
+             GeomAbs_OffsetSurface: 'offset', GeomAbs_OtherSurface: 'other'}
+    faces = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_FACE, faces)
+    return Counter(names[BRepAdaptor_Surface(TopoDS.Face_s(faces.FindKey(index))).GetType()]
+                   for index in range(1, faces.Extent() + 1))
 
 
 def stated_gaps(shape, least=1e-6):
