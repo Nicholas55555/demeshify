@@ -1,0 +1,450 @@
+--- a/flatface/rebuild_patches.py
++++ b/flatface/rebuild_patches.py
+@@ -121,6 +121,11 @@
+ MESH_GAP_SHARE = 0.25           # where a surface ends on the straight edges of what lies beyond, the gap it states at a
+ #                                 vertex stays below this share of the shortest edge or gap beside it: the kernel's check
+ #                                 calls an edge too short when the tolerances of its ends cover it
++EDGE_GAP_SHARE = 0.45           # ... or, before that share is asked for, below this share of the shortest edge at it (the
++HEIGHT_GAP_SHARE = 0.9          # tolerances of an edge's two ends, 1.1 times their gaps, then still leave it clear) and
++#                                 this share of its height above the edge opposite it in a triangle. A vertex let through
++#                                 only by these shares is held to MESH_GAP_SHARE again where the surface then meets itself
++REVOKE_NEAR_MM = 1.0            # ... within this distance of a place the self-check names
+ WHOLE_FIT_SHARE = 0.2           # a patch the search for blends named is drawn whole only where its own facets lie within
+ #                                 this share of the deviation of its surface: a free-form surface named piece by piece as a
+ #                                 torus or a cylinder passes through the STL's vertices but can bulge past its facets between
+@@ -340,6 +345,24 @@
+     return np.linalg.norm(points - (start + share[:, None] * along), axis=1)
+ 
+ 
++def _feature_sizes_apart(points, faces, across, owner):
++    """_feature_sizes kept apart: for every vertex, the shortest surviving edge at it, and its smallest distance to a
++    surviving edge opposite it in a triangle (a sliver's height). The smaller of the two is _feature_sizes."""
++    edge, height = np.full(len(points), np.inf), np.full(len(points), np.inf)
++    kept = (owner[:, None] < 0) | (owner[across] != owner[:, None])
++    corners = points[faces]
++    for corner in range(3):
++        here, following, last = faces[:, corner], (corner + 1) % 3, (corner + 2) % 3
++        lengths = np.linalg.norm(corners[:, following] - corners[:, corner], axis=1)
++        chosen = kept[:, corner]
++        np.minimum.at(edge, here[chosen], lengths[chosen])
++        np.minimum.at(edge, faces[chosen, following], lengths[chosen])
++        chosen = kept[:, following]
++        away = _to_segment(corners[chosen, corner], corners[chosen, following], corners[chosen, last])
++        np.minimum.at(height, here[chosen], away)
++    return edge, height
++
++
+ def _feature_sizes(points, faces, across, owner):
+     """For every vertex, the smallest edge or gap beside it that will exist in the solid.
+ 
+@@ -2778,6 +2801,7 @@
+         self.whole = False                             # whether a patch is drawn whole, on the straight edges of what lies beyond
+         self.loose = set()                             # patches drawn with all of their outline on such edges
+         self.exact = set()                             # patches that could not be drawn whole: drawn as before, cut down
++        self.strict_at = set()                         # vertices held to MESH_GAP_SHARE again (see EDGE_GAP_SHARE)
+         self.fit_limit = 0.0                           # how far a named patch's facets may lie off its surface for it to be drawn whole
+         self.recognised = set()                        # id() of the surfaces recognition found, which are trusted
+         self._fits = {}                                # a patch -> how far its facets lie off its surface at most
+@@ -3350,12 +3374,15 @@
+     return sorted(keep)
+ 
+ 
+-def _assemble(mesh, flats, bands, owner, points, table, shells):
++def _assemble(mesh, flats, bands, owner, points, table, shells, strict_at=frozenset(), relaxed=None):
+     """Build the solid from shared vertices and edges. Returns (solid or compound, facts, the faces made and what each
+     stands for, the corners put on the circles of ends on facets, which a later joining of edges must leave alone).
+ 
+     Every piece of an outline is kept as (edge, along, start, end): the edge, whether it is
+     walked the way it runs, and the vertices the walk starts and ends at.
++
++    The vertices in `strict_at` are held to MESH_GAP_SHARE; `relaxed`, a list, is given the vertices that passed only
++    by EDGE_GAP_SHARE and HEIGHT_GAP_SHARE.
+     """
+     from OCP.BRep import BRep_Builder, BRep_Tool
+     from OCP.BRepAdaptor import BRepAdaptor_Curve
+@@ -4321,6 +4348,20 @@
+             return parts, stops
+ 
+         shared = defaultdict(list)                     # a stretch shared with a flat face, cut into pieces -> their edges
++
++        def flat_takes(run, pieces):
++            """What the flat face along a shared stretch takes of one of its pieces: the piece's own edges, or, where
++            the piece ends on facets (an arc beside a flat face that leans), the straight edges of the mesh along it.
++            The thin face that closes that end lies between the circle and those edges, so the flat face meets the thin
++            face there, not the circle. Their use is counted where the flat face takes them."""
++            if not run['facets'] or run['closed']:
++                return pieces
++            chords = []
++            for start, end in zip(run['path'], run['path'][1:]):
++                chords.append(edge(start, end))
++                uses[(start, end) if start < end else (end, start)] -= 1
++            return chords
++
+         if band.shape == 'patch':
+             parts, halves = [], defaultdict(list)
+             for run in band.runs:
+@@ -4342,7 +4383,7 @@
+                 if run.get('whole') is not None:
+                     halves[id(run['whole'])].append((run['whole'], pieces))
+                 if run.get('shared') is not None:
+-                    shared[run['shared']] += pieces
++                    shared[run['shared']] += flat_takes(run, pieces)
+             for both in halves.values():               # a flat face through the axis sees the two halves as one run
+                 key, forward = agreed(both[0][0], False)
+                 joined = [piece for _, pieces in both for piece in pieces]
+@@ -4368,7 +4409,7 @@
+                     parts += pieces
+                     stops += marks
+                     if run.get('shared') is not None:
+-                        shared[run['shared']] += pieces
++                        shared[run['shared']] += flat_takes(run, pieces)
+                 seam_at[loop] = next((key for key, turn in stops if abs(math.remainder(turn - here, TWO_PI)) < 1e-9), None)
+                 if seam_at[loop] is None:
+                     raise _NoBand('the kernel did not accept its face', [band.number])
+@@ -4474,7 +4515,7 @@
+                 pieces = run_parts(run, run['from'], band.seam if band.shape == 'ring' else None)[0]
+                 parts += pieces
+                 if run.get('shared') is not None:
+-                    shared[run['shared']] += pieces
++                    shared[run['shared']] += flat_takes(run, pieces)
+             wires.append(backwards(parts) if band.hole else parts)
+         for stretch, pieces in shared.items():         # the flat face beside it sees those pieces as one run
+             key, forward = agreed(list(stretch), False)
+@@ -4501,7 +4542,17 @@
+         # A vertex of a stretch on straight edges carries the gaps beside it. The kernel's check calls an edge too short
+         # when the tolerances of its two ends cover it, so where such a gap is large beside a short edge, the surfaces
+         # that state it give way there.
+-        sizes = _feature_sizes(points, np.asarray(faces), _across(np.asarray(faces), table), owner)
++        edge_lengths, heights = _feature_sizes_apart(points, np.asarray(faces), _across(np.asarray(faces), table), owner)
++        strict = np.minimum(edge_lengths, heights)     # _feature_sizes
++        # scaled so that the check below, gap > MESH_GAP_SHARE * size, reads gap > min(EDGE_GAP_SHARE * edge,
++        # HEIGHT_GAP_SHARE * height), or gap > MESH_GAP_SHARE * min(edge, height) at a vertex held to that
++        sizes = np.minimum(edge_lengths * (EDGE_GAP_SHARE / MESH_GAP_SHARE), heights * (HEIGHT_GAP_SHARE / MESH_GAP_SHARE))
++        for key in strict_at:
++            if key < len(sizes):
++                sizes[key] = strict[key]
++        if relaxed is not None:
++            relaxed[:] = [key for key, gap in stated_at.items() if not isinstance(key, tuple)
++                          and MESH_GAP_SHARE * strict[key] < gap <= MESH_GAP_SHARE * sizes[key]]
+         crowded = [key for key, gap in stated_at.items() if not isinstance(key, tuple) and gap > MESH_GAP_SHARE * sizes[key]]
+         if crowded:
+             worst = max(crowded, key=lambda key: stated_at[key] / sizes[key])
+@@ -4756,8 +4807,10 @@
+             while True:
+                 checkpoint()
+                 flats, bands, owner, points = _plan(mesh, groups, planes, candidates, across, table, state)
++                relaxed = []                          # the vertices this assembly lets through only by the looser shares
+                 try:
+-                    solid, facts, made, corners = _assemble(mesh, flats, bands, owner, points, table, shells)
++                    solid, facts, made, corners = _assemble(mesh, flats, bands, owner, points, table, shells,
++                                                            state.strict_at, relaxed)
+                 except _NoBand as exc:                # the kernel rejected the face of one patch, or a gap it states
+                     detail = exc.detail or {}
+                     for number in exc.numbers:
+@@ -4773,6 +4826,18 @@
+                 touching = _interfering(solid, points) if with_flats else []
+                 if not touching:
+                     break
++                if relaxed:
++                    # Before anything is given back, the vertices the looser shares let through near where the surface
++                    # met itself (all of them, if none is near) are held to MESH_GAP_SHARE again, and the part is
++                    # planned again. That counts as no repair.
++                    places = np.asarray(points, float)
++                    met = places[np.asarray(sorted(touching), dtype=int)]
++                    held = [key for key in relaxed if key not in state.strict_at
++                            and float(np.linalg.norm(met - places[key], axis=1).min()) <= REVOKE_NEAR_MM]
++                    held = held or [key for key in relaxed if key not in state.strict_at]
++                    if held:
++                        state.strict_at.update(held)
++                        continue
+                 if repairs == SELF_CHECK_ROUNDS:
+                     raise RuntimeError(f'the surface still met itself at {len(touching)} vertices after '
+                                        f'{SELF_CHECK_ROUNDS} local repairs')
+--- a/flatface/rebuild_recognise.py
++++ b/flatface/rebuild_recognise.py
+@@ -31,6 +31,9 @@
+ NORMAL_NOISE_TAN = 0.25         # a triangle whose normal float32 noise can turn this far (14 degrees: a needle a few
+                                 # tenths of a micrometre high) is judged by its corners alone where a test asks its
+                                 # normal to agree within 30 degrees
++WELD_MM = 0.002                 # edges shorter than this are collapsed as the mesh is read (flatface.weld): CAD exports
++                                # leave pairs of vertices micrometres apart where two patches meet, and the kernel calls
++                                # such an edge too short beside the gaps the STL-surface route states at its ends
+ 
+ FLAT, CYLINDER, UNNAMED = 0, 1, 2
+ 
+@@ -38,14 +41,15 @@
+ # ----------------------------------------------------------------------------- mesh
+ 
+ def load_mesh(path, scale=1.0):
+-    """Read an STL, weld identical coordinates, drop triangles that collapsed, scale to millimetres.
++    """Read an STL, weld identical coordinates, drop triangles that collapsed, scale to millimetres, then collapse
++    edges shorter than WELD_MM.
+ 
+     3MF, OBJ, PLY, AMF and faceted STEP or IGES files go to mesh_formats, which gives the same mesh (`scale` only
+     for OBJ and PLY: the others state their own units) and adds what the file says about itself to the facts."""
+     from .mesh_formats import format_of, load_mesh as load_other
+ 
+     if format_of(path) not in (None, 'stl'):
+-        return load_other(path, scale)
++        return _welded(*load_other(path, scale))
+     with open(path, 'rb') as stream:
+         try:
+             raw = trimesh.load_mesh(stream, file_type='stl', process=False)
+@@ -59,7 +63,18 @@
+     faces = inverse.ravel()[raw.faces]
+     collapsed = (faces[:, 0] == faces[:, 1]) | (faces[:, 1] == faces[:, 2]) | (faces[:, 0] == faces[:, 2])
+     mesh = trimesh.Trimesh(vertices=vertices * scale, faces=faces[~collapsed], process=False)
+-    return mesh, {'triangles_in_file': int(len(raw.faces)), 'collapsed_triangles': int(collapsed.sum())}
++    return _welded(mesh, {'triangles_in_file': int(len(raw.faces)), 'collapsed_triangles': int(collapsed.sum())})
++
++
++def _welded(mesh, facts):
++    """The mesh with its edges shorter than WELD_MM collapsed (flatface.weld), and the facts with what that did."""
++    if WELD_MM <= 0:
++        return mesh, facts
++    from .weld import weld_micro_edges
++
++    welded, report = weld_micro_edges(mesh, WELD_MM)
++    return welded, {**facts, 'micro_edges_welded': report['collapsed'],
++                    'micro_weld_largest_move_mm': report['largest_move_mm']}
+ 
+ 
+ def mesh_facts(mesh):
+--- /dev/null
++++ b/flatface/weld.py
+@@ -0,0 +1,96 @@
++"""Weld STL vertices that lie micrometres apart: collapse every edge shorter than `eps` mm.
++
++CAD exports leave pairs of vertices 0.07-2 um apart, where two patches' discretisations of one curve meet. The edge
++between them is far shorter than the gaps the STL-surface route states at its vertices, and the kernel calls such an
++edge too short when the tolerances of its two ends cover it. rebuild_recognise.load_mesh welds them (WELD_MM) before
++anything else sees the mesh.
++
++    welded, report = weld_micro_edges(mesh, eps=0.002)
++
++Collapses each edge shorter than eps (mm), shortest first. With keep=True (default) the vertex used by more
++triangles stays exactly where it is and the other joins it, so a vertex on a recognised surface is not moved off it;
++with keep=False both meet at their midpoint. A collapse is made when:
++- the link condition holds (the vertices both ends share are exactly the edge's own triangles' third corners), so the
++  mesh stays manifold;
++- no other triangle at either end turns over or collapses (its normal keeps its sense, its area stays above zero).
++The triangles holding the edge go. Returns a new trimesh.Trimesh (process=False) and a report: collapsed, skipped with
++reasons, the largest move (mm).
++"""
++from __future__ import annotations
++
++from collections import defaultdict
++
++import numpy as np
++
++
++def weld_micro_edges(mesh, eps=0.002, passes=4, keep=True):
++    import trimesh
++
++    vertices = np.array(mesh.vertices, dtype=float)
++    faces = np.array(mesh.faces, dtype=np.int64)
++    alive = np.ones(len(faces), dtype=bool)
++    report = {'collapsed': 0, 'skipped_link': 0, 'skipped_flip': 0, 'largest_move_mm': 0.0, 'shortest_mm': None}
++    for _ in range(passes):
++        incident = defaultdict(set)
++        for t in np.flatnonzero(alive):
++            for v in faces[t]:
++                incident[int(v)].add(int(t))
++        edges = {}
++        for t in np.flatnonzero(alive):
++            a, b, c = (int(x) for x in faces[t])
++            for u, v in ((a, b), (b, c), (c, a)):
++                key = (min(u, v), max(u, v))
++                if key not in edges:
++                    edges[key] = float(np.linalg.norm(vertices[u] - vertices[v]))
++        short = sorted((length, key) for key, length in edges.items() if length < eps)
++        if not short:
++            break
++        if report['shortest_mm'] is None:
++            report['shortest_mm'] = short[0][0]
++        touched, done = set(), 0
++        for length, (u, v) in short:
++            if u in touched or v in touched:
++                continue
++            own = incident[u] & incident[v]                       # the edge's own triangles
++            third = {int(x) for t in own for x in faces[t]} - {u, v}
++
++            def neighbours(w):
++                return {int(x) for t in incident[w] for x in faces[t]} - {w}
++            if (neighbours(u) & neighbours(v)) != third:
++                report['skipped_link'] += 1
++                continue
++            if keep and len(incident[v]) > len(incident[u]):
++                u, v = v, u                                   # u stays, v joins it
++            middle = vertices[u].copy() if keep else (vertices[u] + vertices[v]) / 2
++            ok = True
++            for t in (incident[u] | incident[v]) - own:
++                tri = vertices[faces[t]].copy()
++                before = np.cross(tri[1] - tri[0], tri[2] - tri[0])
++                tri[[k for k in range(3) if faces[t][k] in (u, v)]] = middle
++                after = np.cross(tri[1] - tri[0], tri[2] - tri[0])
++                if float(before @ after) <= 0.0 or float(np.linalg.norm(after)) < 1e-18:
++                    ok = False
++                    break
++            if not ok:
++                report['skipped_flip'] += 1
++                continue
++            move = max(float(np.linalg.norm(vertices[u] - middle)), float(np.linalg.norm(vertices[v] - middle)))
++            report['largest_move_mm'] = max(report['largest_move_mm'], move)
++            vertices[u] = middle
++            for t in own:
++                alive[t] = False
++            for t in incident[v] - own:
++                faces[t][faces[t] == v] = u
++            incident[u] = (incident[u] | incident[v]) - own
++            incident[v] = set()
++            touched.update({u, v} | third)
++            done += 1
++        report['collapsed'] += done
++        if not done:
++            break
++    kept = faces[alive]
++    used = np.unique(kept)
++    remap = np.full(len(vertices), -1, dtype=np.int64)
++    remap[used] = np.arange(len(used))
++    welded = trimesh.Trimesh(vertices=vertices[used], faces=remap[kept], process=False)
++    return welded, report
+--- /dev/null
++++ b/tests/test_gap_limits.py
+@@ -0,0 +1,59 @@
++"""The crowded check's limits in the STL-surface route (rebuild_patches): a gap a vertex states is measured against
++the shortest edge at it and its height above the edge opposite it, each with its own share."""
++
++import unittest
++
++import numpy as np
++import trimesh
++
++from flatface.rebuild_patches import (EDGE_GAP_SHARE, HEIGHT_GAP_SHARE, MESH_GAP_SHARE, _across, _directed,
++                                      _feature_sizes, _feature_sizes_apart, _State)
++
++TOLERANCE_PER_GAP = 1.1         # _assemble gives a vertex the tolerance 1.1 x the largest gap it states
++
++
++def split_top(gap):
++    """An octahedron whose top vertex (4) is split in two, `gap` mm apart (the new one is 6), with two slivers
++    closing the seam (as in test_weld)."""
++    vertices = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], dtype=float) * 10
++    vertices = np.vstack([vertices, vertices[4] + [gap, 0, 0]])
++    faces = [[0, 2, 6], [2, 1, 4], [1, 3, 4], [3, 0, 6], [6, 2, 4], [4, 3, 6],
++             [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]]
++    return trimesh.Trimesh(vertices=vertices, faces=np.array(faces), process=False)
++
++
++class GapLimitsTest(unittest.TestCase):
++    def test_the_shares_leave_the_kernel_room(self):
++        # the tolerances at an edge's two ends stay shorter than the edge, and a vertex's stays below its height
++        self.assertLess(2 * TOLERANCE_PER_GAP * EDGE_GAP_SHARE, 1.0)
++        self.assertLess(TOLERANCE_PER_GAP * HEIGHT_GAP_SHARE, 1.0)
++        self.assertGreaterEqual(EDGE_GAP_SHARE, MESH_GAP_SHARE)
++        self.assertGreaterEqual(HEIGHT_GAP_SHARE, MESH_GAP_SHARE)
++
++    def test_sizes_kept_apart_give_the_old_sizes_bit_for_bit(self):
++        mesh = split_top(0.001)
++        faces = np.asarray(mesh.faces)
++        points = np.asarray(mesh.vertices, dtype=float)
++        across = _across(faces, _directed(faces))
++        for owner in (np.full(len(faces), -1), np.array([0, 1, 1, 0, -1, -1, 2, 2, 3, 3]), np.zeros(len(faces), int)):
++            edges, heights = _feature_sizes_apart(points, faces, across, owner)
++            old = _feature_sizes(points, faces, across, owner)
++            self.assertTrue(np.array_equal(np.minimum(edges, heights), old), owner)
++
++    def test_the_micro_edge_sets_the_edge_size_and_the_slivers_the_height(self):
++        mesh = split_top(0.001)
++        faces = np.asarray(mesh.faces)
++        edges, heights = _feature_sizes_apart(np.asarray(mesh.vertices, dtype=float), faces,
++                                              _across(faces, _directed(faces)), np.full(len(faces), -1))
++        self.assertAlmostEqual(float(edges[4]), 0.001, places=12)
++        self.assertAlmostEqual(float(edges[6]), 0.001, places=12)
++        self.assertLess(float(heights[4]), 0.001 + 1e-12)
++
++    def test_a_new_round_state_holds_no_vertex_to_the_old_limit(self):
++        mesh = split_top(0.001)
++        state = _State(mesh, [])
++        self.assertEqual(state.strict_at, set())
++
++
++if __name__ == '__main__':
++    unittest.main()
+--- /dev/null
++++ b/tests/test_weld.py
+@@ -0,0 +1,74 @@
++"""The micro-edge weld (flatface.weld) and where the engine applies it: as the mesh is read (rebuild_recognise)."""
++
++import tempfile
++import unittest
++from pathlib import Path
++
++import numpy as np
++import trimesh
++
++from flatface.rebuild_recognise import WELD_MM, load_mesh
++from flatface.weld import weld_micro_edges
++
++TOP = 4                         # the octahedron's top vertex
++
++
++def octahedron():
++    vertices = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], dtype=float) * 10
++    faces = np.array([[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])
++    return vertices, faces
++
++
++def split_top(gap):
++    """The octahedron with its top vertex split in two, `gap` mm apart: the two triangles towards +x keep the new
++    vertex, and two slivers close the seam between them. The edge between the two is a micro edge of the kind CAD
++    exports leave where two patches meet."""
++    vertices, faces = octahedron()
++    vertices = np.vstack([vertices, vertices[TOP] + [gap, 0, 0]])
++    new = len(vertices) - 1
++    faces = np.vstack([[[0, 2, new], [2, 1, TOP], [1, 3, TOP], [3, 0, new], [new, 2, TOP], [TOP, 3, new]], faces[4:]])
++    return trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
++
++
++class WeldTest(unittest.TestCase):
++    def test_the_split_mesh_is_closed(self):
++        mesh = split_top(0.001)
++        self.assertTrue(mesh.is_watertight)
++        self.assertTrue(mesh.is_winding_consistent)
++
++    def test_a_micro_edge_is_collapsed_and_the_busier_end_stays(self):
++        mesh = split_top(0.001)
++        welded, report = weld_micro_edges(mesh, 0.002)
++        self.assertEqual(report['collapsed'], 1)
++        self.assertEqual((report['skipped_link'], report['skipped_flip']), (0, 0))
++        self.assertEqual(len(welded.faces), 8)
++        self.assertEqual(len(welded.vertices), 6)
++        self.assertTrue(welded.is_watertight)
++        self.assertTrue(welded.is_winding_consistent)
++        self.assertAlmostEqual(report['largest_move_mm'], 0.001, places=12)
++        reference = trimesh.Trimesh(*octahedron(), process=False)
++        self.assertAlmostEqual(float(welded.volume), float(reference.volume), places=9)
++        # the vertex that stays is the original top, exactly where it was
++        self.assertEqual(int(np.sum(np.all(welded.vertices == [0.0, 0.0, 10.0], axis=1))), 1)
++
++    def test_a_longer_edge_is_left_alone(self):
++        mesh = split_top(0.003)
++        welded, report = weld_micro_edges(mesh, 0.002)
++        self.assertEqual(report['collapsed'], 0)
++        self.assertEqual(len(welded.faces), len(mesh.faces))
++        self.assertTrue(np.array_equal(welded.vertices, mesh.vertices))
++        self.assertTrue(np.array_equal(welded.faces, mesh.faces))
++
++    def test_the_engine_welds_as_it_reads(self):
++        self.assertGreater(WELD_MM, 0.001)
++        with tempfile.TemporaryDirectory() as folder:
++            path = Path(folder) / 'split.stl'
++            split_top(0.001).export(path)
++            mesh, facts = load_mesh(path)
++        self.assertEqual(facts['micro_edges_welded'], 1)
++        self.assertEqual(len(mesh.faces), 8)
++        self.assertTrue(mesh.is_watertight)
++
++
++if __name__ == '__main__':
++    unittest.main()

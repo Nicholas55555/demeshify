@@ -29,7 +29,7 @@ class WorkspaceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             environment = {key: value for key, value in os.environ.items() if key != 'FLATFACE_DATA_ROOT'}
             environment['LOCALAPPDATA'] = folder
-            app = Path(folder) / 'Demeshify-v0.6.0'
+            app = Path(folder) / 'Demeshify-v0.6.1'
             with mock.patch.dict(os.environ, environment, clear=True), \
                     mock.patch.object(workspace, 'app_root', return_value=app):
                 self.assertEqual(workspace.data_root(), app)

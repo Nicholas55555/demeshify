@@ -3,14 +3,18 @@ ENGINE-0.6.1.md
 MANIFEST.txt
 PROFILE.md
 README.md
+harness/ab_timing.py
+harness/assemble_costs.py
 harness/build_feature_prototypes.sh
 harness/compare_runs.py
 harness/compare_step.py
 harness/crowded_edges.py
 harness/diagnose_rounds.py
 harness/jobrun.py
+harness/metrics_repeats.py
 harness/perf_engine.py
 harness/perf_script.py
+harness/pipe_uv_repeats.py
 harness/run_engine_chain.sh
 harness/run_engine_profiles.py
 harness/run_feature_chain.sh
@@ -22,7 +26,9 @@ harness/winproc.py
 harness/write_manifest.py
 harness/write_profile.py
 patches/ENGINE_0.6.1.sha256
+patches/METRICS_REUSE.sha256
 patches/OWNER_PATCHES.sha256
+patches/PIPE_PROJECTIONS.sha256
 patches/design-snap-parallel.patch
 patches/feature-rebuild-blendfit.patch
 patches/feature-rebuild-blocks.patch
@@ -30,6 +36,8 @@ patches/feature-rebuild-post.patch
 patches/feature-rebuild-splice.patch
 patches/flatface-engine-0.6.1.patch
 patches/flatface-face-kinds.patch
+patches/flatface-metrics-reuse.patch
+patches/flatface-pipe-projections.patch
 patches/make_owner_patches.py
 prototypes/blendfit-fast/fastspine.py
 prototypes/blendfit-fast/make_prototype.py

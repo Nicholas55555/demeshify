@@ -3,6 +3,7 @@
 usage: python -I run_engine_profiles.py --engine <engine folder> --out <new or resumed folder>
            [--record release/verification/v0.5.16-preview/desktop-cold-real-parts] [--only 004,005,...]
            [--env NAME=VALUE ...] [--option NAME=JSON ...] [--workers 1] [--timeout 1800]
+           [--script perf_engine.py]     (or metrics_repeats.py: the same run, recording shape_metrics calls)
 
 Per part <NNN>: <out>/<NNN>/job.json (jobrun.py: CPU of every process, exact peak commit), <out>/<NNN>/mem.csv (the
 memory samples), <out>/<NNN>/run/ (perf_engine.py: report.json, result.step, profile.json), <out>/<NNN>.log.
@@ -43,6 +44,7 @@ def main():
     ap.add_argument('--option', action='append', default=[], help='NAME=JSON, passed to perf_engine.py')
     ap.add_argument('--workers', type=int, default=1)
     ap.add_argument('--timeout', type=float, default=1800.0)
+    ap.add_argument('--script', default='perf_engine.py', help='the per-part script in this folder')
     a = ap.parse_args()
     out = Path(a.out).resolve()                 # the children run in the package folder: absolute paths only
     engine = str(Path(a.engine).resolve())
@@ -64,7 +66,7 @@ def main():
             shutil.rmtree(d)
         d.mkdir()
         cmd = [str(PY), '-I', str(HERE / 'jobrun.py'), '--out', str(d / 'job.json'), '--series', str(d / 'mem.csv'),
-               '--tag', name, '--', str(PY), '-I', str(HERE / 'perf_engine.py'), '--engine', engine, '--stl', stl,
+               '--tag', name, '--', str(PY), '-I', str(HERE / a.script), '--engine', engine, '--stl', stl,
                '--out', str(d / 'run'), '--workers', str(a.workers), '--timeout', str(a.timeout), '--label', name]
         for item in a.option:
             cmd += ['--option', item]

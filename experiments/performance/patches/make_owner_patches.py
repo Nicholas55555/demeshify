@@ -1,7 +1,7 @@
 """The prototypes' changes as patches against their owners' own files (not the profiling snapshots, whose batch.py
 and post.py carry the jobrun wrapper).
 
-usage: python -I make_owner_patches.py [feature] [snap] [flatface]      (no group: all three)
+usage: python -I make_owner_patches.py [feature] [snap] [flatface] [engine] [metrics] [pipes]      (no group: all)
 Reads the owners' current files (read only) and writes into this folder:
   feature   feature-rebuild-blendfit.patch   blendfit.py, blendfit_par.py, toanalytic.py + new fastspine.py
             feature-rebuild-blocks.patch     blocks.py + new blockpool.py
@@ -14,6 +14,13 @@ Reads the owners' current files (read only) and writes into this folder:
                                              native/src/lib.rs + new native/src/winding.rs (rebuild flatface/_native
                                              with scripts/build_native.py; prototypes/engine-061; hashes in
                                              ENGINE_0.6.1.sha256)
+  metrics   flatface-metrics-reuse.patch     flatface/rebuild.py, rebuild_kernel.py: shape_metrics kept per rebuild,
+                                             on top of the whole 0.6.1 set (apply after flatface-engine-0.6.1.patch and
+                                             flatface-face-kinds.patch; hashes of the files it was made against, the
+                                             package's own before those two, in METRICS_REUSE.sha256)
+  pipes     flatface-pipe-projections.patch  flatface/rebuild_pipes.py: a rolling-ball fillet's projections kept per
+                                             point (no 0.6.1 patch touches the file: applies in any order; hash in
+                                             PIPE_PROJECTIONS.sha256)
 and OWNER_PATCHES.sha256 with the hash of every original file a patch was made against (a patch applies only to
 that version: `git apply --check` or `patch --dry-run` tells). A group's prototype stops if its owner's file no
 longer has the text it changes (for example once the owner has taken the patch).
@@ -33,7 +40,8 @@ FR = os.path.join(EXPERIMENTS, 'feature-rebuild')
 DS = os.path.join(EXPERIMENTS, 'design-snap', 'engine')
 PACKAGE = os.environ.get('PERF_PACKAGE_ROOT') or os.path.abspath(os.path.join(EXPERIMENTS, '..', '..', '..'))
 FLATFACE = os.path.join(PACKAGE, 'flatface')
-GROUPS = {'feature': 'feature-rebuild/', 'snap': 'design-snap/', 'flatface': 'flatface/', 'engine': None}
+GROUPS = {'feature': 'feature-rebuild/', 'snap': 'design-snap/', 'flatface': 'flatface/', 'engine': None,
+          'metrics': None, 'pipes': None}
 
 
 def load(path, name):
@@ -75,6 +83,10 @@ def main():
             hashes += flatface_patch()
         if 'engine' in wanted:
             engine_patch()                            # its hashes go in ENGINE_0.6.1.sha256
+        if 'metrics' in wanted:
+            metrics_patch()                           # its hashes go in METRICS_REUSE.sha256
+        if 'pipes' in wanted:
+            pipes_patch()                             # its hash goes in PIPE_PROJECTIONS.sha256
         listed = os.path.join(HERE, 'OWNER_PATCHES.sha256')
         kept = []
         if os.path.exists(listed):                    # the hashes of the groups not made again stay
@@ -154,6 +166,42 @@ def engine_patch():
         out += difflib.unified_diff([], b.splitlines(True), '/dev/null', 'b/' + name)
     open(os.path.join(HERE, 'flatface-engine-0.6.1.patch'), 'w', encoding='utf-8', newline='').write(''.join(out))
     open(os.path.join(HERE, 'ENGINE_0.6.1.sha256'), 'w', encoding='utf-8', newline='\n').write('\n'.join(hashes) + '\n')
+
+
+def metrics_patch():
+    """shape_metrics kept per rebuild (prototypes/engine-061, the metrics step), on top of the whole 0.6.1 set: made
+    against the package's own files with the 0.6.1 engine steps and face_kinds applied, so it applies after
+    flatface-engine-0.6.1.patch and flatface-face-kinds.patch. Writes flatface-metrics-reuse.patch and
+    METRICS_REUSE.sha256 (the hash of each package file, before the two 0.6.1 patches)."""
+    maker = load(os.path.join(PERF, 'prototypes', 'engine-061', 'make_prototype.py'), 'maker_metrics')
+    kinds = load(os.path.join(PERF, 'prototypes', 'face-kinds', 'make_prototype.py'), 'maker_metrics_kinds')
+    release = maker.edits_for(maker.ALL_STEPS + ['native-winding'])
+    out, hashes = [], []
+    for name, pairs in maker.edits_for(['metrics']).items():
+        path = os.path.join(PACKAGE, *name.split('/'))
+        a = maker.patched(open(path, encoding='utf-8', newline='').read(), release.get(name, []), name)
+        if name == 'flatface/rebuild_kernel.py':
+            a = kinds.patched_kernel(a)
+        b = maker.patched(a, pairs, name)
+        out += difflib.unified_diff(a.splitlines(True), b.splitlines(True), 'a/' + name, 'b/' + name)
+        hashes.append('%s  %s' % (sha(path), name))
+    open(os.path.join(HERE, 'flatface-metrics-reuse.patch'), 'w', encoding='utf-8', newline='').write(''.join(out))
+    open(os.path.join(HERE, 'METRICS_REUSE.sha256'), 'w', encoding='utf-8', newline='\n').write('\n'.join(hashes) + '\n')
+
+
+def pipes_patch():
+    """A rolling-ball fillet's projections kept per point (prototypes/engine-061, the pipe-uv step), against the
+    package's own flatface/rebuild_pipes.py. Writes flatface-pipe-projections.patch and PIPE_PROJECTIONS.sha256."""
+    maker = load(os.path.join(PERF, 'prototypes', 'engine-061', 'make_prototype.py'), 'maker_pipes')
+    out, hashes = [], []
+    for name, pairs in maker.edits_for(['pipe-uv']).items():
+        path = os.path.join(PACKAGE, *name.split('/'))
+        a = open(path, encoding='utf-8', newline='').read()
+        b = maker.patched(a, pairs, name)
+        out += difflib.unified_diff(a.splitlines(True), b.splitlines(True), 'a/' + name, 'b/' + name)
+        hashes.append('%s  %s' % (sha(path), name))
+    open(os.path.join(HERE, 'flatface-pipe-projections.patch'), 'w', encoding='utf-8', newline='').write(''.join(out))
+    open(os.path.join(HERE, 'PIPE_PROJECTIONS.sha256'), 'w', encoding='utf-8', newline='\n').write('\n'.join(hashes) + '\n')
 
 
 def flatface_patch():

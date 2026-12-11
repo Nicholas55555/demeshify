@@ -1,7 +1,7 @@
-Demeshify v0.6.0 | Portable Windows x64
+Demeshify v0.6.1 | Portable Windows x64
 
 1. Use Extract All and choose a short, writable folder of its own, such
-   as Downloads\Demeshify-v0.6.0. Double-click Demeshify.exe in it.
+   as Downloads\Demeshify-v0.6.1. Double-click Demeshify.exe in it.
    Keep the adjacent _internal folder next to the EXE.
 2. The app keeps everything it writes in that folder: results in Output,
    one folder per run named by date, time and part; a log per session in
@@ -93,6 +93,26 @@ computer). A batch gets one folder, "<date time> batch of N", with a
 folder per part and summary.csv: one line per part with what became of
 it, its faces, route, deviation and time. Cancel stops what is running
 and the rest of the batch; whatever was already saved stays.
+
+NEW IN 0.6.1
+- Faster: the 27 test parts convert in 22.6% less time than with
+  0.6.0 (708 s against 915 s in all, on one quiet computer) and use
+  15.7% less processor time. The magazine parts gain most: left
+  magazine rear 53 -> 25 s; Right magazine rear, Left magazine and
+  Right magazine about 40% faster. The speed-ups change no result:
+  every output was checked byte for byte on the 27 test parts and
+  28 test meshes.
+- Fewer faces: mesh edges shorter than 2 micrometres are now closed
+  up when the mesh is read. These leftovers of the export made the
+  CAD kernel refuse some faces, which then stayed as triangle facets.
+  671 fewer faces on the 27 test parts (26,336 to 25,665), on six of
+  them: trigger 2,613 -> 2,350, left magazine rear 498 -> 385, Left
+  magazine 1,536 -> 1,433, Magazine_body_200mm_1 4,965 -> 4,865,
+  Right magazine rear 691 -> 614 and Right magazine 1,633 -> 1,618.
+  The other 21 come out exactly as in 0.6.0. In Fusion, two plane
+  offsets that failed on 0.6.0 now work (one each on Right magazine
+  and Right magazine rear), and every edit that worked before still
+  does.
 
 NEW IN 0.6.0
 - FlatFace Fusion is now Demeshify. The program is Demeshify.exe, and

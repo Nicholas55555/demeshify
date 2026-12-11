@@ -111,15 +111,20 @@ applying it:
 - for the flatface patch, from the package folder (the one with `flatface/`):
   `patch -p1 --dry-run --binary < <this folder>/patches/flatface-face-kinds.patch`.
 
-| patch | state on 2026-12-10 |
+The four flatface patches were proven together on `local/engines/v061-i` (27 parts and 28 fixtures byte-identical, the
+suite OK) and are now in the live tree, so they no longer apply there.
+
+| patch | state (feature-rebuild and design-snap on 2026-12-10, flatface on 2026-12-11) |
 |---|---|
 | `feature-rebuild-blendfit.patch` | taken by the feature-rebuild worker |
 | `feature-rebuild-post.patch` | taken, split by file |
 | `feature-rebuild-splice.patch` | taken. It changes one result, for the better (see PROFILE.md) |
 | `feature-rebuild-blocks.patch` | not taken: `blocks2.py` now does this work, so the pool needs rebuilding for it |
 | `design-snap-parallel.patch` | not taken yet |
-| `flatface-face-kinds.patch` | not taken yet. For the app's default path, so it waits for the release's merge order |
-| `flatface-engine-0.6.1.patch` | for 0.6.1, after 0.6.0 is published: the engine changes of `ENGINE-0.6.1.md`, still being checked |
+| `flatface-face-kinds.patch` | in the live tree for 0.6.1 since 2026-12-11 (`ENGINE-0.6.1.md`, section 9) |
+| `flatface-engine-0.6.1.patch` | in the live tree for 0.6.1 since 2026-12-11, with `flatface/_native` rebuilt from the patched `native/`: the engine changes of `ENGINE-0.6.1.md` |
+| `flatface-metrics-reuse.patch` | in the live tree for 0.6.1 since 2026-12-11: each solid measured once per rebuild (`ENGINE-0.6.1.md`, section 7) |
+| `flatface-pipe-projections.patch` | in the live tree for 0.6.1 since 2026-12-11: a rolling-ball fillet's projections kept per point (`ENGINE-0.6.1.md`, section 8) |
 
 `PROFILE.md` is generated: `python -I -B harness/write_profile.py` takes the text in the script and the tables in
 `local/runs/`, so it runs only where those runs are.
@@ -131,11 +136,15 @@ applying it:
 | `harness/winproc.py` | Windows job objects, and per-process memory and CPU, through ctypes |
 | `harness/jobrun.py` | runs one command in a job of its own and writes its facts: the CPU of every process it started (ended ones too), the peak memory of the largest process and of all at once, and memory samples |
 | `harness/perf_engine.py` | one rebuild of an engine copy in one process: rebuild.py's stages and about 70 engine functions timed (wall, CPU of all threads, self time, calls), and each drawing of the STL-surface route counted (rounds, rejections, self-checks, merges) |
-| `harness/run_engine_profiles.py`, `run_engine_chain.sh` | `perf_engine.py` under `jobrun.py`, one part at a time |
+| `harness/run_engine_profiles.py`, `run_engine_chain.sh` | `perf_engine.py` under `jobrun.py`, one part at a time (`--script metrics_repeats.py` for the recorder below) |
+| `harness/assemble_costs.py` | `perf_engine.py`'s run with `_assemble` traced (`sys.setprofile` while it runs): self time per line of `rebuild_patches.py` and per call made there, and each assembly's time and outcome. cProfile loses its stack in this engine on Python 3.12 |
+| `harness/pipe_uv_repeats.py` | `perf_engine.py`'s run with a fillet's projections recorded (`PipeGeometry.uv`, `param`): calls, time, and how many repeat a point already projected onto the same surface |
+| `harness/metrics_repeats.py` | `perf_engine.py`'s run with every `shape_metrics` call recorded (site, solid, CPU, a fingerprint of the solid's content), and every STEP write and destructive fuse; `summarize` gives the repeats per part |
 | `harness/snapshot_feature.py` | copies the feature-rebuild scripts. In the copy, every process runs under `jobrun.py` when `PERF_JOBRUN` is set |
 | `harness/build_feature_prototypes.sh` | the snapshot plus the four feature-route prototypes, each built on the last |
 | `harness/run_feature_profile.py`, `run_feature_chain.sh` | the feature route from a snapshot, as the worker's chain runs it: batch.py, then hybrid.py |
 | `harness/perf_script.py` | one feature-rebuild script with chosen functions timed, for a closer look at one stage |
+| `harness/ab_timing.py` | two engines timed part by part as the desktop app runs a part: a warm worker and a warm helper per engine, the engines taking turns (A first on every other part), each part's wall time by the engine's own benchmark measure and its CPU from the engine's job object; the machine's state at the start and the end; `summarize` gives summary.md and summary.csv (`local/timing-061.sh` runs it for 0.6.0 against 0.6.1) |
 | `harness/compare_step.py` | are two STEP files the same to the last digit? It compares the DATA section byte for byte, or else reports the largest number change |
 | `harness/compare_runs.py` | two runs compared part by part. For the engine: STEP files, routes, faces and report facts. For the feature route: every output file |
 | `harness/tables.py`, `write_profile.py` | the tables from the runs, and PROFILE.md from those tables |
@@ -149,5 +158,5 @@ applying it:
 | `prototypes/splice-once/` | splice.py's booleans built once instead of twice |
 | `prototypes/snap-parallel/` | `design_parallel.py` draws design snap's reference in a helper process while the main process draws the snapped tier. Also its prototype builder and `debug_reference.py` |
 | `prototypes/face-kinds/` | `make_prototype.py`: `face_kinds` without importing cadquery, for `flatface/rebuild_kernel.py`. `check_face_kinds.py same` compares it with cadquery's count on STEP files; `check_face_kinds.py import` measures what importing cadquery costs and changes. `gain_table.py`: time and memory saved, part by part, between two engine runs. `openblas_memory.py`: what OpenBLAS's threads commit in an engine process |
-| `prototypes/engine-061/` | the 0.6.1 engine changes: `make_prototype.py` (tiers, place, outline, lock, native-winding), `build_native.py` and `native/winding.rs` (the winding number in the compiled kernels), and their checks: `test_winding_kernel.py`, `winding_parts.py`, `winding_order.py`, `test_winding.py`, `winding.py` |
+| `prototypes/engine-061/` | the 0.6.1 engine changes: `make_prototype.py` (tiers, place, outline, lock, native-winding; and metrics and pipe-uv, the next candidates), `build_native.py` and `native/winding.rs` (the winding number in the compiled kernels), and their checks: `test_winding_kernel.py`, `winding_parts.py`, `winding_order.py`, `test_winding.py`, `winding.py` |
 | `patches/` | the changes against the owners' own files |

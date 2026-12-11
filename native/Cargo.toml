@@ -1,6 +1,6 @@
 [package]
 name = "flatface-native"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "Compiled kernels for the Demeshify rebuild engine, imported as flatface._native"
 publish = false

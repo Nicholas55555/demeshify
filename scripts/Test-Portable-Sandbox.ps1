@@ -11,10 +11,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $ArchivePath) {
-    $name = 'Demeshify-Windows-x64-v0.6.0.zip'
+    $name = 'Demeshify-Windows-x64-v0.6.1.zip'
     $ArchivePath = Join-Path $repo "release\$name"
 }
-if (-not $SkipVolume -and $ArchivePath -like '*Demeshify-Windows-x64-v0.6.0.zip') { $FullGuiWorkflow = $true }
+if (-not $SkipVolume -and $ArchivePath -like '*Demeshify-Windows-x64-v0.6.1.zip') { $FullGuiWorkflow = $true }
 if (-not $EvidenceRoot) { $EvidenceRoot = Join-Path $repo '.build\portable-sandbox' }
 $archive = Get-Item -LiteralPath $ArchivePath
 $job = Join-Path $EvidenceRoot ("{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'),

@@ -246,10 +246,10 @@ function Test-FrozenGuiWorkflow([string]$Fixture, [string]$ArtifactsDirectory) {
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if ($ApplicationPath -and $ArchivePath) { throw 'Choose either -ApplicationPath or -ArchivePath.' }
 if (-not $ApplicationPath -and -not $ArchivePath) {
-    $name = 'Demeshify-Windows-x64-v0.6.0.zip'
+    $name = 'Demeshify-Windows-x64-v0.6.1.zip'
     $ArchivePath = Join-Path $repo "release\$name"
 }
-if (-not $SkipVolume -and $ArchivePath -like '*Demeshify-Windows-x64-v0.6.0.zip') { $FullGuiWorkflow = $true }
+if (-not $SkipVolume -and $ArchivePath -like '*Demeshify-Windows-x64-v0.6.1.zip') { $FullGuiWorkflow = $true }
 if (-not $PlatePath) { $PlatePath = Join-Path $repo 'examples\example_plate_with_hole.stl' }
 $sample = (Resolve-Path -LiteralPath $PlatePath).Path
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
