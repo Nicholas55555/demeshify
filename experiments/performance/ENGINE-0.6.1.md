@@ -138,7 +138,38 @@ if there is one.
 - Every check run before the fix has to run again with it. `local/verify-061.sh` runs all the steps, with the check
   on and off, on the 27 parts and 28 fixtures, then the full suite with and without the check.
 
-Still to run (the machine was given to the 0.6.0 final benchmark at 17:22): `local/verify-061.sh`.
+**Same results, all of it** (`local/verify-061.sh`, 17:53-19:20, every step in `local/engines/v061-e`, against the
+live 0.6.0 baseline `local/runs/v060-base-*`):
+
+| run | STEP byte-identical | report facts the same | whole report the same, in order | reuse checks |
+|---|---|---|---|---|
+| 27 parts, FLATFACE_CHECK_REUSE=1 | 27 of 27 | 27 of 27 | 27 of 27* | no difference |
+| 27 parts | 27 of 27 | 27 of 27 | 27 of 27* | |
+| 28 fixtures, FLATFACE_CHECK_REUSE=1 | 28 of 28 | 28 of 28 | 28 of 28* | no difference |
+| 28 fixtures | 28 of 28 | 28 of 28 | 28 of 28* | |
+| full test suite | 188 tests OK | | | |
+| full test suite, FLATFACE_CHECK_REUSE=1 | 188 tests OK | | | no difference |
+
+\* Except `software.compiled_kernels`, the compiled module's version string. The live engine's module, as copied at
+16:20, was built before the version went to 0.6.0 and says "0.5.16". This one is built from today's
+`native/Cargo.toml` and says "0.6.0". The live tree's own module was rebuilt at 18:15 and says "0.6.0" too.
+
+**Times, indicative only.** These come from two runs on a shared machine, hours apart. Clean times wait for the
+quiet slot.
+
+| 27 parts | 0.6.0 | 0.6.1 prototype |
+|---|---|---|
+| rebuild, in all | 1,826 s | 1,541 s |
+| STL-surface stage | 689 s | 511 s |
+| repair and whole-part carving | 253 s | 148 s |
+| write and check (face kinds not yet in) | 248 s | 246 s |
+
+- Magazine_body went from 396 to 265 s, Right magazine from 167 to 94 s and Picatinny Rail rear from 65 to 49 s.
+- Magazine_body_200mm_1 went from 413 to 431 s, which shows how loud the noise is.
+
+**The whole 0.6.1 set** is these steps plus `flatface-face-kinds.patch` (moved to 0.6.1 on 2026-12-10). The two
+patches apply in either order. Its check (`local/engines/v061-f`, `local/verify-061f.sh`: 27 parts, 28 fixtures, the
+suite) is running.
 
 ## 4. What a part's time depends on in the app
 

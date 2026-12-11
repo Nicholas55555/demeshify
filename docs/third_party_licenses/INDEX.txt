@@ -1,0 +1,74 @@
+Demeshify | Index of the hand-kept third-party license texts
+
+This folder becomes licenses/ in the portable ZIP. The packaging script adds each Python package's own
+license files (licenses/<package>/, mapped in WHEEL_LICENSE_INDEX.txt), CPython's LICENSE.txt
+(licenses/CPython-LICENSE.txt) and the source archives of copyleft components (licenses/sources/).
+The texts here cover what those wheel files do not: libraries compiled into the bundled Python and into
+the wheels' DLLs. Versions are read from the bundled files themselves (version resources, version
+strings, the runtime's own modules); each text is the upstream file at that version's tag. Where a DLL
+records no version, the text comes from the newest upstream release and says so below.
+
+Top level
+  OCCT-7.9.3-LGPL-2.1.txt, OCCT-7.9.3-exception.txt  Open CASCADE Technology 7.9.3 (cadquery_ocp.libs\TK*.dll)
+  FreeImage-FIPL-1.0.txt                             FreeImage 3.18.0 (cadquery_ocp.libs\FreeImage-*.dll)
+  Tcl-8.6.12.txt, Tk-8.6.12.txt                      Tcl/Tk 8.6.12 of the bundled Python (tcl86t.dll, tk86t.dll)
+  rust/                                              crates compiled into flatface\_native (rust/INDEX.txt)
+
+python-runtime/  libraries compiled into the bundled Python 3.12.13 (python-build-standalone 20260805)
+  CPython-3.12.13-license.rst    CPython's own license document (Doc/license.rst at v3.12.13): PSF terms
+                                 and "Licenses and Acknowledgements for Incorporated Software" (Mersenne
+                                 Twister, SipHash24, strtod/dtoa, OpenSSL, expat, libffi, cfuhash, libmpdec
+                                 2.5.1 in _decimal.pyd, asyncio, and others)
+  OpenSSL-3.5.7-LICENSE.txt      OpenSSL 3.5.7, Apache-2.0: libcrypto-3-x64.dll, libssl-3-x64.dll
+  libffi-3.4.6-LICENSE.txt       libffi 3.4.6, MIT: libffi-8.dll (version from the runtime's build list)
+  Expat-2.7.4-COPYING.txt        Expat 2.7.4 as vendored in CPython, MIT: pyexpat.pyd
+  zlib-1.3.2-LICENSE.txt         zlib 1.3.2: python312.dll
+  xz-5.8.3-COPYING*.txt          XZ Utils / liblzma 5.8.3, 0BSD: _lzma.pyd
+  HACL-star-MIT-notice.txt       HACL* hash code vendored in CPython, MIT: python312.dll
+  (bzip2 1.0.8 in _bz2.pyd is in licenses/CPython-LICENSE.txt.)
+
+cadquery-ocp-codecs/  image libraries in the OCP wheel (cadquery_ocp.libs), loaded by FreeImage
+  libdeflate-COPYING.txt         libdeflate, MIT: deflate-*.dll (no version recorded; text from v1.27)
+  FreeType-2.12.1-*.txt          FreeType 2.12.1, FreeType License (FTL): freetype-*.dll
+  Imath-3.2-LICENSE.md           Imath 3.2, BSD-3: Imath-*.dll (namespace Imath_3_2; text from v3.2.3)
+  OpenEXR-3.4.12-LICENSE.md      OpenEXR 3.4.12, BSD-3: OpenEXR-*, OpenEXRCore-*, Iex-*, IlmThread-*.dll
+  libjpeg-turbo-3.1.4-*          libjpeg-turbo 3.1.4, IJG + BSD-3 + zlib: jpeg8-*.dll
+  LittleCMS-2.19-LICENSE.txt     Little CMS 2.19, MIT: lcms2-*.dll
+  LERC-LICENSE.txt               LERC, Apache-2.0: Lerc-*.dll (no version recorded; text from v4.3.1)
+  xz-5.8.3-COPYING*.txt          liblzma 5.8.3, 0BSD: liblzma-*.dll
+  libpng-1.6.58-LICENSE.txt      libpng 1.6.58, PNG Reference Library License v2: libpng16-*.dll
+  libwebp-COPYING.txt, -PATENTS  libwebp, BSD-3 + patent grant: libwebp-*, libwebpmux-*, libsharpyuv-*.dll
+                                 (no version recorded; text from v1.6.0)
+  OpenJPEG-2.5.4-LICENSE.txt     OpenJPEG 2.5.4, BSD-2: openjp2-*.dll
+  OpenJPH-0.27.3-LICENSE.txt     OpenJPH 0.27.3, BSD-2: openjph-*.dll
+  LibRaw-0.21.5-*.txt            LibRaw 0.21.5, LGPL-2.1 or CDDL-1.0: raw-*.dll. Its source is in
+                                 licenses/sources/LibRaw-0.21.5-source.tar.gz
+  LibTIFF-4.7.1-LICENSE.md       LibTIFF 4.7.1, libtiff license: tiff-*.dll
+  zlib-1.3.2-LICENSE.txt         zlib 1.3.2: zlib-*.dll
+  zstd-1.5.7-LICENSE.txt         Zstandard 1.5.7, BSD-3: zstd-*.dll
+
+vtk-third-party/  code compiled into the VTK 9.6.2 wheel's DLLs (vtk.libs), from the VTK 9.6.2 source
+  VTK-Copyright.txt              VTK itself, BSD-3
+  <library>-<file>               the license files of VTK's ThirdParty and Utilities modules: cgns, cli11,
+                                 diy2, eigen (MPL-2.0; MINPACK and BSD parts), exodusII, expat, exprtk,
+                                 fast_float, fides (+ rapidjson), fmt, freetype (FTL), gl2ps (used under
+                                 its GL2PS license), glad, h5hut, hdf5 (+ mercury), ioss, jpeg (IJG),
+                                 jsoncpp, kissfft, libharu, libproj, libxml2, loguru, lz4, lzma, netcdf,
+                                 nlohmannjson, ogg, pegtl, png, pugixml, scn, theora, tiff, token, utf8,
+                                 verdict, viskores (+ diy, lcl, lodepng), vpic, xdmf2, zlib, DICOMParser,
+                                 KWIML, KWSys, MetaIO. SQLite (vtksqlite) is in the public domain.
+  OpenXR-SDK-1.1.45-LICENSE.txt  OpenXR loader 1.1.45, Apache-2.0: openxr_loader-*.dll
+
+matplotlib-third-party/  libraries compiled into matplotlib 3.11.2 (ft2font, _qhull, _image, _path)
+  FreeType-2.14.3-*, HarfBuzz-14.1.0-LICENSE.txt, libraqm-0.10.5-LICENSE.txt,
+  SheenBidi-3.0.0-LICENSE.txt (Apache-2.0), Qhull-8.0.2-COPYING.txt, AGG-2.4-copying.txt
+  (versions from matplotlib 3.11.2's subprojects/*.wrap)
+
+casadi-mingw-runtime/  the MinGW-w64 runtime CasADi ships (casadi\*.dll)
+  winpthreads-COPYING.txt        MinGW-w64 winpthreads, MIT and BSD: libwinpthread-1.dll (no version
+                                 recorded; text from the mingw-w64 repository's current tree)
+  (libgcc_s_seh-1.dll and libstdc++-6.dll are GCC runtime libraries under GPL-3.0 with the GCC Runtime
+  Library Exception 3.1; both texts are in NumPy's license file in licenses/numpy/.)
+
+pyyaml-libyaml/
+  libyaml-0.2.5-License.txt      libyaml 0.2.5, MIT: yaml\_yaml*.pyd

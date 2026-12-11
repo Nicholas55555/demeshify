@@ -26,10 +26,20 @@ def snap(x, grids=SIZES, tol=0.002):
     return None
 
 
+def snapped_fit_ok(e):
+    """(opt-in, config "features_snapped_fits") a fit whose radius snapped to a round value holds its blend vertices
+    within 3 um (rms 1.5 um), though the free fit, on a handful of vertices, wanders: Hebelhalter's r 2 round between
+    its two outer arcs has 4 blend vertices; the free fit says r 1.865 (rms 14 um), r 2.0 holds them within 2.1 um"""
+    return (e.get('radius') and e.get('snapped_max') is not None and e.get('snapped_rms') is not None
+            and e['snapped_max'] < 0.003 and e['snapped_rms'] < 0.0015 and (e.get('fit_n') or 0) >= 3)
+
+
 def main():
     step, surf_json, fit_json, out = sys.argv[1:5]
     extra = json.load(open(sys.argv[5])) if len(sys.argv) > 5 and sys.argv[5] != '-' else []
     name = sys.argv[6] if len(sys.argv) > 6 else 'part'
+    config = json.load(open(sys.argv[7])) if len(sys.argv) > 7 else {}
+    use_snapped = bool(config.get('features_snapped_fits'))
     rows = json.load(open(surf_json))
     face_to_s = {}
     for k, r in enumerate(rows):
@@ -57,7 +67,8 @@ def main():
     if fit_json != '-':
         fit = json.load(open(fit_json))
         for e in fit['edges']:
-            if e.get('radius') and e.get('fit_rms') is not None and e['fit_rms'] < FIT_RMS and e['fit_max'] < FIT_MAX:
+            clean = e.get('radius') and e.get('fit_rms') is not None and e['fit_rms'] < FIT_RMS and e['fit_max'] < FIT_MAX
+            if clean or (use_snapped and snapped_fit_ok(e)):
                 pair = tuple(sorted(e.get('pair', e['surfaces'])))
                 own = tuple(sorted(e['surfaces']))
                 if own in covered or pair in covered:

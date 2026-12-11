@@ -87,6 +87,47 @@ triangle, and the deadline is also checked before assembly, before the margins a
   the patch of each flagged new face (or tighten that border: edge tolerance, or the angle at it), and plan again.
   The coordinator decided this goes after 0.6.0; the release notes say "about 10%" and list the set-aside.
 
+## Called by the feature route (2026-12-10; `engine/caller_check.py`, `engine/caller-checks/`)
+
+The feature-rebuild route calls `merge_smooth_patches` on its own carved solid. Its doubly curved blend patches are
+cut as facet sheets, and the pass turns them into B-spline faces: Hebelhalter 756 -> 36 faces, 11 s. Questions it
+raised, checked on its `rollout-bounded-1/005-Hebelhalter` files:
+
+- **Chord estimate.** The pass takes the 99th percentile distance to the STL of points on the solid's largest
+  analytic curved faces. It uses it for one limit only: a new face may stray max(0.01, 1.5 x chord) from the STL's
+  triangles between vertices (every STL vertex on it stays within 5 um regardless).
+  - On a sharp solid this measures the missing blends, not the STL: 0.285 mm, from two design cylinders that run
+    into corners the STL rounds off (median 8 um, max 0.285 mm). The STL route measures 0.0089 mm on the same part.
+  - The faces were good anyway (0.0106 mm, against the STL route's own limit of 0.0133 mm), but the limit was 32x
+    looser (0.427 mm).
+  - For 0.6.1: a `chord_error=` keyword, or a robust estimate. Meanwhile a caller can patch `merge._Pass._chord_error`.
+- **Creases.** The figures are the same as on the STL route: creased_faces 2, fusion_split_estimate 6.
+  - Most kinked lines are 4-8 deg, from short border pieces at the patch corners.
+  - F36 (60.9 mm2) folds up to 104 deg along one knot line across 98% of the face: the triangles turn a real corner.
+    The fold rule only refuses folds over 150 deg.
+  - `ONE_SPLIT_PER_TURN`: estimate 6 -> 3, new edges 18 -> 12, faces to the STL 0.0106 mm, self_check passes. The fold
+    stays.
+- **Engine check.** `self_check` passes on the merged solid and on the route's filleted one, both as read and after a
+  STEP round trip.
+- **OpenCascade fillets along the new faces' borders fail on Hebelhalter.** Each trial is a whole chain at r 0.5, 1
+  and 2, in its own process.
+  - Every chain failed: 19 refused within a second (ChFiDS_Error or a faulty vertex), and 2 at r 2 were still
+    running after 120 s. With `ONE_SPLIT_PER_TURN` all still fail, but quickly.
+  - Synthetic pillow control: fillets along the border build while the fillet's contact stays clear of kinked knot
+    lines. v3's corner pieces leave lines about 0.6 mm inside the face: r 0.25 and 0.5 build, r 1 fails
+    (WalkingFailure). With `ONE_SPLIT_PER_TURN` there are no kinked lines and every radius builds.
+  - Wall edges that only end at the new face build at every radius, in both layouts.
+  - On Hebelhalter the kinked lines lie 0.3-0.6 mm inside the sides, and F36's fold crosses both long sides.
+  - Conclusion: smooth new faces need no kinked knot line within a fillet's reach of their borders. That means
+    `ONE_SPLIT_PER_TURN`, plus cutting faces at real folds (open since the Fusion checks).
+- **A fit before the carve (asked).** No entry point exists. The four-sided fitter takes its sides from the carved
+  solid's edges, and the joints of those sides cause the kinked lines.
+  - What would suit a carve tool: one smooth (C2) B-spline fitted to the patch's points with a free border, run past
+    the walls and trimmed by the carve, so the boolean makes the edges.
+  - Where the patch meets its walls at real angles (Hebelhalter: 69-99 deg), that leaves no C0 lines. A real fold
+    needs two surfaces.
+  - Not built; offered as a prototype.
+
 ## Post-pass on the feature route's spliced files (prepared 2026-12-10, not run yet)
 
 The original session asked for grouping as a post-pass on the feature route's `hybrid.step` files (trigger first),

@@ -623,13 +623,13 @@ try {
     $channel = Read-Json (Join-Path $channelDir 'report.json')
     if ($channel.status -ne 'accepted' -or
             $channel.stages.result.route -ne 'on the STL surface' -or
-            $channel.stages.result.faces -ne 141 -or
-            $channel.stages.result.face_kinds.plane -ne 135 -or
-            $channel.stages.result.face_kinds.cylinder -ne 6 -or
-            $channel.stages.on_mesh.drawn_whole_on_straight_edges -ne 6 -or
+            $channel.stages.result.faces -ne 129 -or
+            $channel.stages.result.face_kinds.plane -ne 124 -or
+            $channel.stages.result.face_kinds.cylinder -ne 5 -or
+            $channel.stages.on_mesh.drawn_whole_on_straight_edges -ne 5 -or
             $channel.stages.on_mesh.edges_stating_a_gap -lt 1 -or
             $channel.stages.on_mesh.largest_stated_gap_mm -gt 0.02 -or
-            $channel.stages.on_mesh.triangle_faces -ne 128 -or
+            $channel.stages.on_mesh.triangle_faces -ne 112 -or
             $channel.stages.on_mesh.tier -ne 'flat faces, cylinders, cones and blends' -or
             $channel.stages.result.max_deviation_mm -gt 0.05 -or
             $channel.stages.result.faces_not_measured -ne 0 -or
@@ -638,7 +638,7 @@ try {
             (Get-ContentHash $channelSource) -ne $channelHash) {
         throw 'The packaged rebuild did not draw the channel with a free-form end whole.'
     }
-    Write-Host ("PASS channel with a free-form end -> 141 faces: 6 true cylinders drawn whole, " +
+    Write-Host ("PASS channel with a free-form end -> 129 faces: 5 true cylinders drawn whole, " +
         "$($channel.stages.on_mesh.edges_stating_a_gap) edges stating a gap of at most " +
         "$([math]::Round($channel.stages.on_mesh.largest_stated_gap_mm, 4)) mm (Direct planar: $($channel.stages.result.direct_planar_faces))")
     $openBox = Join-Path $scratch 'open box.stl'

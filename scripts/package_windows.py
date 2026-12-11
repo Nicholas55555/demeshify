@@ -50,6 +50,21 @@ SOURCE_ARCHIVES = (
         "https://codeload.github.com/conda-forge/freeimage-feedstock/tar.gz/"
         "56e6ef910f7fc93cbbb1832fdde0aaeeafa1a4c3",
     ),
+    (   # LGPL-2.1 / CDDL-1.0: raw-*.dll in the OCP wheel
+        "LibRaw-0.21.5-source.tar.gz",
+        "4b7f183a68f6e46e579e80ba32ab121687e75bd30a2e5566f34c36a6bcba1679",
+        "https://codeload.github.com/LibRaw/LibRaw/tar.gz/refs/tags/0.21.5",
+    ),
+    (   # LGPL-2.1+ as compiled: the nlopt package CadQuery imports
+        "NLopt-2.11.0-source.tar.gz",
+        "53e552d83e9294d67db37f0f4a23f15933a9ef698485301a18b98b40004cf0de",
+        "https://codeload.github.com/stevengj/nlopt/tar.gz/refs/tags/v2.11.0",
+    ),
+    (
+        "nlopt-python-2.11.0-source.tar.gz",
+        "39ef2d9e1fff7d8d8301ed1030c9a15023717828e0a03f7082d1266c0a65e49f",
+        "https://codeload.github.com/DanielBok/nlopt-python/tar.gz/refs/tags/2.11.0",
+    ),
 )
 
 

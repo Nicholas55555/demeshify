@@ -43,6 +43,7 @@ HOLE_NEAR = 1.5            # a hole's STL vertices this close to a cell mean the
 ZONE_REACH = 'triangle'      # 'triangle' or 'patch' (config zone_reach)
 ZONE_RULE = 'wedge'          # 'wedge' or 'corners' (config zone_rule): how a cell no sample can decide is decided
 SHEET_TRIANGLES = None       # (bounded.py, config "sheets") STL triangles a facet-sheet tool cuts along: not blends
+ZONE_POINTS = False          # (config "zone_points", with zone_rule "corners") points under a blend: the corner rule
 
 
 def corners_module():
@@ -120,6 +121,67 @@ class CornerRule:
         self.tree = cKDTree(vertices[triangles[self.blend]].mean(axis=1))
         self.inside = inside
         self.counts = Counter()
+        self.cache = {}
+
+    def params(self, t):
+        """(surfaces, convexity, reach) of the corner rule at blend triangle t: the patch read around t's centre as
+        __call__ reads it, and how far its vertices lie from the design edge (or corner) they replaced; None when it
+        cannot be read. Cached per triangle."""
+        t = int(t)
+        if t in self.cache:
+            return self.cache[t]
+        c = self.vertices[self.triangles[t]].mean(axis=0)
+        m, how = self(c)
+        res = None
+        if m is not None and how is not None:
+            import importlib
+            bc = importlib.import_module('blend_cells')
+            comp = self.comp_of.get(t)
+            idx = [i for i in self.tree.query_ball_point(c, 3.0) if self.comp_of.get(int(self.blend[i])) == comp]
+            pts = self.vertices[np.unique(self.triangles[self.blend[idx]].ravel())] if idx else \
+                self.vertices[self.triangles[t]]
+            surfs = [self.surfs[i] for i in how['surfaces']]
+            reach = 0.0
+            for p in pts[::max(1, len(pts) // 200)]:
+                foot = bc.edge_foot(surfs, p) if len(surfs) == 2 else self.c.corner_point(surfs, p)
+                if foot is not None:
+                    reach = max(reach, float(np.linalg.norm(foot - p)))
+            # a round's design edge lies within a few mm of it (an r 1 round in Hebelhalter's 148 degree corner: 4 mm,
+            # an r 2 round at 140 degrees would be 5.5); a reading whose edge lies farther picked the wrong pair
+            # (Hebelhalter's bottom round read as S7 with the y = -7.7 side face: 15 mm)
+            if reach > 6.0:
+                reach = 0.0
+            if reach > 0:
+                conv = how['convex']
+                if isinstance(conv, dict):          # back to the index pairs corner_side takes
+                    pos = {s: i for i, s in enumerate(how['surfaces'])}
+                    conv = {tuple(sorted((pos[int(a)], pos[int(b)]))): v
+                            for key, v in conv.items() for a, b in [key.split('-')]}
+                res = (list(how['surfaces']), conv, reach + 0.02)
+        self.cache[t] = res
+        return res
+
+    def point(self, p, d_blend, t=None):
+        """material or air by the local corner rule for a point `d_blend` mm from its nearest blend triangle `t`, when
+        it lies within that patch's reach of the design edge (between the round and the edge it replaced); else None"""
+        if t is None:
+            _, i0 = self.tree.query(p)
+            t = int(self.blend[i0])
+        prm = self.params(t)
+        if prm is None or d_blend > prm[2]:
+            return None
+        surfs, conv, reach = prm
+        # the point must lie within the reach of that edge (or corner) itself, not only of the round
+        s_ = [self.surfs[i] for i in surfs]
+        if len(s_) == 2:
+            import importlib
+            foot = importlib.import_module('blend_cells').edge_foot(s_, np.asarray(p, float))
+        else:
+            foot = self.c.corner_point(s_, np.asarray(p, float))
+        if foot is None or float(np.linalg.norm(foot - np.asarray(p, float))) > reach:
+            return None
+        return bool(self.c.corner_side(np.atleast_2d(p), [self.surfs[i] for i in surfs],
+                                       [self.signs[i] for i in surfs], conv)[0])
 
     def convexity(self, pts, pair, point):
         """an edge's convexity from the blend's vertices, else from the STL at the sharp edge"""
@@ -1286,9 +1348,29 @@ def zone_reclassify(cells, keep, design, vertices, triangles, first=None, inside
     rule = CornerRule(vertices, triangles, blend, owner, design, signs, inside=fast_inside) \
         if ZONE_RULE == 'corners' else None
     if rule is not None:
-        notes['corner_rule'] = {'disagree': []}
+        notes['corner_rule'] = {'disagree': [], 'by_points': 0}
+        all_locator = fl.MeshLocator(vertices, triangles)
+        is_blend = np.zeros(len(triangles), bool)
+        is_blend[blend] = True              # lettering and facet-sheet triangles are no blend
+        rr = None
+        if ZONE_POINTS:
+            # straight rounds read place by place by their rolling ball (release/carve-corners/rounds.py): Hebelhalter's
+            # bottom r 2 round meets the R 41.825 arc in the outer slabs and the x = -101 wall in the middle one; the
+            # arc grazes its ball and owns two of its triangles (islands), and its STL triangles are strips over all y,
+            # so no reading of the patch named the wall
+            try:
+                import importlib
+                rounds_mod = importlib.import_module('rounds')
+                rr = rounds_mod.RoundReader(vertices, triangles, owner, [d['surface'] for d in design], signs,
+                                            lambda q: all_locator.query(q)[2], blend=blend)
+                notes['corner_rule']['rounds'] = len(rr.rounds)
+            except Exception as error:      # noqa: BLE001 - no round reader: the patch readings alone
+                fl.log('  round reader unavailable: %s' % error)
+                rr = None
     sampled = set()
     rmax = float(reach.max())
+    if rule is not None:
+        rmax = max(rmax, 3.0)             # the corner rule's reach (to the design edge) can exceed the deviation's
     for k, cell in enumerate(cells):
         lo_, hi_ = bbox(cell)
         centre_ = (lo_ + hi_) / 2
@@ -1302,7 +1384,29 @@ def zone_reclassify(cells, keep, design, vertices, triangles, first=None, inside
         pts = np.array(pts)
         d, tid, _ = locator.query(pts)
         reliable = d > reach[tid]
-        if reliable.any():
+        by_corner = None
+        if rule is not None and ZONE_POINTS:
+            # each point whose nearest STL triangle is a blend's, lying within that patch's reach of the design edge
+            # it replaced, takes the local corner rule; the others the STL. The deviation reach above trusts the STL
+            # wherever the first-pass solid lies close to the round, and on Hebelhalter that solid followed a big
+            # outer arc that passes 0.1-0.2 mm from an r 2 round: the corner it replaced came out air.
+            da, ta, _ = all_locator.query(pts)
+            dec = []
+            for i in range(len(pts)):
+                t_ = int(ta[i])
+                m_ = rr.point(pts[i], t_) if (rr is not None and t_ in rr.round_of) else None
+                if m_ is None and is_blend[t_]:
+                    m_ = rule.point(pts[i], da[i], t_)
+                dec.append(m_)
+            by_corner = np.array([x is not None for x in dec])
+        if by_corner is not None and by_corner.any():
+            mat = np.zeros(len(pts), bool)
+            mat[by_corner] = [dec[i] for i in np.flatnonzero(by_corner)]
+            if (~by_corner).any():
+                mat[~by_corner] = fast_inside(pts[~by_corner]) > 0.5
+            material = bool(mat.mean() >= 0.5)
+            notes['corner_rule']['by_points'] += 1
+        elif reliable.any():
             w = fast_inside(pts[reliable])
             material = bool((w > 0.5).mean() >= 0.5)
         else:
@@ -1348,8 +1452,8 @@ def zone_reclassify(cells, keep, design, vertices, triangles, first=None, inside
                 new_keep[k] = cls
     if rule is not None:
         notes['corner_rule']['counts'] = dict(rule.counts)
-        fl.log('  corner rule: %s; %d cells decided otherwise than wedge_side would' % (
-            dict(rule.counts), len(notes['corner_rule']['disagree'])))
+        fl.log('  corner rule: %s; %d cells decided point by point; %d cells decided otherwise than wedge_side would' % (
+            dict(rule.counts), notes['corner_rule']['by_points'], len(notes['corner_rule']['disagree'])))
     return new_keep, notes
 
 
@@ -1548,9 +1652,10 @@ def main():
     keep = [v is not None and v >= 0.5 for v in votes]
     fl.log('cells kept %d, mixed %d, unsampled %d' % (sum(keep), len(mixed), sum(v is None for v in votes)))
     zone_notes = {}
-    global ZONE_REACH, ZONE_RULE
+    global ZONE_REACH, ZONE_RULE, ZONE_POINTS
     ZONE_REACH = config.get('zone_reach', 'triangle')
     ZONE_RULE = config.get('zone_rule', 'wedge')
+    ZONE_POINTS = bool(config.get('zone_points', False))
     if config.get('zone_pass', True):
         tz = time.perf_counter()
         keep, zone_notes = zone_reclassify(cells, keep, design, vertices, triangles)

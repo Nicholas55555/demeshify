@@ -34,7 +34,7 @@ the tools that measured it, and the record.
   - `bicubic_new.py`: plain C2 bicubic refits, which needs `../bicubic/bicubic_step.py`.
 - **Debugging:** `render.py`, `show_patches.py`, `survey.py`, `try_patch.py`, `debug_borders.py`, `debug_wires.py`.
 - **Merging into the engine** (`engine/`): `README.md`, `build_package.py` (the prototype as the package, imports
-  made relative), `apply_hook.py` (the edits to the app), `check_parts.py` (before / off / on over the test parts), and for a merge the engine's final check sets aside, `why_set_aside.py` (merges again and lists the kernel's faults) and `pair_detail.py` (where two flagged faces cross).
+  made relative), `apply_hook.py` (the edits to the app), `check_parts.py` (before / off / on over the test parts), and for a merge the engine's final check sets aside, `why_set_aside.py` (merges again and lists the kernel's faults) and `pair_detail.py` (where two flagged faces cross); for a route that calls the pass on its own solid, `caller_check.py` (its chord estimate, the new faces' knot lines and edges, the engine's check, OpenCascade fillets beside the new faces).
 - **The record:** `RESULTS.md`. It covers the method, every run and Fusion check, what failed and why, and what it
   would take to go further.
 

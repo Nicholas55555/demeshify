@@ -146,14 +146,16 @@ def one(part, out_root):
     cfg = os.path.join(d, 'config.json')
     json.dump(part.get('config', {}), open(cfg, 'w'))
     prefix = os.path.join(d, 'p')
-    code, secs, peak = run([PY, '-I', os.path.join(HERE, 'sharp.py'), part['v516'], part['stl'], prefix, cfg], log, SHARP_TIMEOUT)
+    # config "carve": "bounded": the bounded whole-part carve (bounded.py) makes the sharp solid instead of sharp.py
+    carver = 'bounded.py' if (part.get('config') or {}).get('carve') == 'bounded' else 'sharp.py'
+    code, secs, peak = run([PY, '-I', os.path.join(HERE, carver), part['v516'], part['stl'], prefix, cfg], log, SHARP_TIMEOUT)
     row['stages']['sharp'] = {'exit': code, 'seconds': round(secs, 1), 'peak_gb': round(peak / 2 ** 30, 2)}
     ok = code == 0 and os.path.exists(prefix + '-sharp.step')
     if ok and not json.load(open(prefix + '-sharp.json'))['unified']['valid']:
         # an invalid sharp solid: carve again without the blend-zone pass and keep that if it is valid
         cfg2 = os.path.join(d, 'config-nozone.json')
         json.dump(dict(part.get('config', {}), zone_pass=False), open(cfg2, 'w'))
-        code2, secs2, peak2 = run([PY, '-I', os.path.join(HERE, 'sharp.py'), part['v516'], part['stl'], prefix + 'nz', cfg2],
+        code2, secs2, peak2 = run([PY, '-I', os.path.join(HERE, carver), part['v516'], part['stl'], prefix + 'nz', cfg2],
                            log, SHARP_TIMEOUT)
         row['stages']['sharp_no_zone'] = {'exit': code2, 'seconds': round(secs2, 1), 'peak_gb': round(peak2 / 2 ** 30, 2)}
         if code2 == 0 and os.path.exists(prefix + 'nz-sharp.json') and                 json.load(open(prefix + 'nz-sharp.json'))['unified']['valid']:
@@ -172,7 +174,7 @@ def one(part, out_root):
         extra = os.path.join(d, 'extra-features.json')
         json.dump(part.get('extra_features', []), open(extra, 'w'))
         code, secs, peak = run([PY, '-I', os.path.join(HERE, 'features_auto.py'), part['v516'], prefix + '-surfaces.json',
-                          fit, prefix + '-features.json', extra, name], log, STEP_TIMEOUT)
+                          fit, prefix + '-features.json', extra, name, cfg], log, STEP_TIMEOUT)
         row['stages']['features'] = {'exit': code, 'seconds': round(secs, 1), 'peak_gb': round(peak / 2 ** 30, 2)}
         ok = code == 0
     if ok:

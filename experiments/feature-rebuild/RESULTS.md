@@ -638,3 +638,128 @@ checkpart.py <stl> <step> [<v0.5.16 step>]
 
 The feature list (`out/lmf-features.json`) is written by hand from blendfit's output. Grouping edges into features
 automatically is not done yet.
+
+## Bounded whole-part carve (2026-12-10 afternoon and evening)
+
+The user's direction, via the original session: "go back to the whole thing carving as opposed to regions or blocks,
+and just find an optimized way of doing that". `bounded.py` carves the whole part in one splitter call. Each design
+surface is cut to its STL support plus 3 mm, instead of 4 x the part's diagonal. It is opt-in and not in the release:
+in a part's config, `carve: "bounded"` makes `batch.py` run it in place of `sharp.py`, and the default is unchanged.
+
+How it works:
+- **Tools.** A plane becomes the dilated convex hull of its support. A cylinder, cone or torus becomes its parameter
+  ranges, widened. A sphere, or a surface with no support, stays whole.
+- **Internal faces.** A tool that ends inside a cell becomes an INTERNAL face, which the boundary leaves out.
+- **Re-split rounds.**
+  1. A tool whose internal faces hold STL triangles lying on it is extended across that cell: the cell's box corners
+     join its footprint, and after 3 tries the tool is made whole.
+  2. A mixed cell has 2 or more samples on each side. Segments between its material and air samples hit the STL
+     triangles that name the surface to extend. A round's two faces are extended once only, since no tool makes the
+     round itself. Surfaces that already bound the cell are skipped.
+- **Votes.** Each cell gets 8 seeded samples, taken in parallel workers that read the split from a .brep. The seed
+  comes from the cell's signature (volume and centre of mass), so a cell a re-split leaves as it was keeps its votes.
+  On slide block that cut the carve from 1,088 s to 375 s.
+- **After the carve.** The zone pass and merge run as in `sharp.py`.
+
+**Proof test** (`bounded_compare.py`): both carves from the same design surfaces and code, judged by the STL. The
+judge is 200,000 samples: the material each solid has that the STL lacks, and the STL material it lacks.
+
+| part | cells, full-extent -> bounded | full-extent: extra / missing mm3 | bounded: extra / missing mm3 | time |
+|---|---|---|---|---|
+| 010 pikatinirail | 607 -> 243 | 0.0 / 2.9 (identical solids) | 0.0 / 2.9 | 5 s -> 10 s |
+| 027 washer | 30 -> 21 | 4.2 / 0.1 (identical) | 4.2 / 0.1 | 6 s -> 9 s |
+| 011 pikatinirail_lang | 755 -> 261 | 0.0 / 94.4 (a cross slot cut away) | 0.0 / 3.7 | 6 s -> 11 s |
+| 005 Hebelhalter | 11,065 -> 1,475 | 24.0 / 35.7 (its STEP reads back as an open shell) | 20.5 / 51.5 | 143 s -> 142 s |
+| 025 slide block | 7,725 -> 5,355 | 25.3 / 8.6 | 24.8 / 9.5 | 328 s -> 1,088 s |
+
+**Design-list noise** broke both carves: facet planes of curved walls taken as design faces. There are two opt-in
+clean-ups in `sharp.design_surfaces`. Neither changes 010, 011, 027, 015 or 022.
+- **`join_facets`:** a plane whose vertices lie ON a curved design surface (within 5 um), facing along its normal at
+  each, joins that surface (6 chord facets on slide block, 1 on Hebelhalter). At 0.15 mm it took slide block's tab top
+  and bottom for facets. Those are z = 6 and 18, 1.3 mm wide between their R 1.25 rounds: real flats, exactly tangent
+  to the R 6 rod.
+- **`drop_facet_fans`:** unsnapped planes of 6 vertices or fewer, under 1 mm wide, linked by smooth v0.5.16 edges
+  (Hebelhalter's 25 single facets of its free-form round). A fan within 0.15 mm of a curved design surface, facing
+  along its normal, joins it. Otherwise it is kept as tools, or left out when a facet sheet cuts there. Left out
+  without a sheet, nothing cut Hebelhalter's round, and both carves went 69-276 mm3 over the STL.
+
+**Edges and corners**, with the corner-solver session's modules in `release/carve-corners/`, called read-only:
+- `zone_rule: "corners"` (`sharp.CornerRule`): a cell near a blend is decided at the design edge the blend replaced.
+  - The patch within 3 mm names the surfaces it borders.
+  - The edge's convexity comes from the blend's own vertices, or from the STL at a sharp edge (sharp_edge_convexity).
+  - A convex edge keeps material on both surfaces' material sides; a concave edge keeps either. wedge_side kept
+    "both" always.
+- `blend_cells: true`: the corner-solver's decide_blend_cells, after the zone pass.
+
+**Facet sheets** (`sheets: true`): a blend patch that no rule can decide, as a whole or locally (an R1 chain along an
+outline is undecided as a whole, but every piece of it reads as a round), of 20 triangles or more, is cut with its own
+STL triangles (`sheets.facet_sheet`, border snapped onto the walls).
+- **Chord gap.** A straight border edge on a curved wall runs inside it by its chord's sagitta. On Hebelhalter's r 6
+  wall that was up to 1.8 um, enough for the splitter to leave 354 of the sheet's faces INTERNAL, even with every
+  design surface at full extent. Those edges now carry 2 x the gap as tolerance, and the sheet divides every cell.
+- **Walls.** Where a sheet ends inside a cell, the walls its border lies on are extended across that cell.
+- **Merge.** The shipped grouping pass (`flatface.grouping.merge_smooth_patches`, read-only) then merges the sheet's
+  triangle faces: Hebelhalter's sharp solid goes from 756 to 36 faces, valid, unchanged against the STL, in 11 s.
+
+**Hebelhalter at the sharp stage, by version:**
+
+| version | cells | extra / missing mm3 | time, peak |
+|---|---|---|---|
+| bounded, fan planes as tools | 1,475 | 20.5 / 51.5 | 142 s, 1.8 GB |
+| bounded, sheet as built | 108 | 148.0 / 5.0 | 16 s |
+| bounded, sheet with the chord-gap tolerance | 84 | 18.5 / 5.0 | 20 s, 0.28 GB |
+
+**Full route with the bounded carve** (`rollout-bounded-1/`, 8 workers, all the options above):
+
+| part | route | faces (v0.5.16) | STL max / p95 um | time s |
+|---|---|---|---|---|
+| 010 pikatinirail | feature rebuild | 59 (60) | 0.3 / 0.0 | 39 |
+| 011 pikatinirail_lang | feature rebuild | 72 (92) | 1.1 / 0.4 | 38 |
+| 027 washer | feature rebuild | 10 (147) | 4.9 / 3.3 | 42 |
+| 005 Hebelhalter | v0.5.16 (fallback) | 38 (717) | 179.5 / 0.7 | 140 |
+| 025 slide block | v0.5.16 (fallback) | 682 (3,013) | 498 / 251 | 519 |
+
+- The three accepted parts reproduce the final table's files exactly: same faces and volumes, boolean difference
+  0.00000 mm3 both ways.
+- Slide block: OpenCascade refuses its R1 r 1.25 rounds as before. Its carved blends (`carve_blends.py`) were not
+  in this config.
+
+**Hebelhalter, single-process runs that followed** (`rollout-bounded-3` to `-6`):
+
+| change | faces | STL max / p95 um | result to STL max um | volume vs v0.5.16 mm3 |
+|---|---|---|---|---|
+| as above | 38 | 179.5 / 0.7 | 1,240 | +14.4 |
+| stock margin 1 -> 5 mm (`stock_margin`) | 38 | 179.5 / 0.8 | 256 | +3.0 |
+| + snapped fits (`features_snapped_fits`) | 39 | 94.4 / 0.8 | 99 | +0.4 |
+
+- **Stock margin.** An r 1 round in a 148 degree corner at the part's top has its design edge 3.5-4 mm from the
+  round, 3.1 mm above the STL's top. The stock box ended 1 mm above the STL, so the carve cut the corner flat, and the
+  r 1 fillet had no edge. With 5 mm, the edge forms, OpenCascade builds the round on all 4 edges, and the 1.24 mm miss
+  is gone.
+- **Snapped fits.** Blendfit's r 2 fit on the edge between the two outer arcs has 4 blend vertices. The free fit
+  wanders (r 1.865, rms 14 um), but r 2.0 holds them within 2.1 um. features_auto now takes such a fit, opt-in, and
+  the r 2 fillet is built there.
+- **What is left** is the bottom corner's middle slab (y -4.2..6.2), at 94 um. There the round runs from the R 24.7
+  cylinder to the x = -101 wall, while in the outer slabs it meets the outer arc (R 41.825). The arc passes within
+  60 um of the round's middle, so 4 STL triangles there are "owned" by it, splitting the round in two. The STL's
+  round triangles are also strips over the whole y range, so no local reading names the wall. The sharp solid keeps
+  the arc's edge across the middle slab. Handed to the corner-solver session.
+- **Also tried, no effect on Hebelhalter (kept opt-in):**
+  - `zone_points`: each sample point under a blend takes the local corner rule. A reading whose design edge lies over
+    6 mm from the round, or from the point, is rejected.
+  - `bounded_corner_feet`: before the first split, the surfaces a blend rolls between are extended to the design
+    edge (or corner) it replaced.
+
+Traps:
+- **"INVALID" may be tolerances only.** Slide block's full-extent sharp solid, invalid in the run, reads back from
+  its STEP as one valid solid (the reader heals it).
+- **Don't edit code mid-run.** Never edit `bounded.py` or `sharp.py` while a bounded run is going: its classify
+  workers import them again.
+- **Facets are not design faces.** A facet plane of a curved wall, or a fan of them, is a tool that slivers against
+  the wall or multiplies cells.
+- **The stock box can cut corners.** A sharp solid's convex corners can lie outside the STL's box: give the stock
+  margin room for the blends' design edges.
+
+Open: the big parts (Right magazine and others) wait for the coordinator's go; slide block with its carved blends; a
+B-spline sheet in place of the facet sheet (the grouping session's fitter); the zone pass and blend-cell pass are
+single-process (154-192 s on slide block).
