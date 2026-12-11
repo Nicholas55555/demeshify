@@ -1,0 +1,314 @@
+--- a/engine/flatface/rebuild_patches.py
++++ b/engine/flatface/rebuild_patches.py
+@@ -149,6 +149,10 @@
+ DESIGN_AXES = os.environ.get('FLATFACE_DESIGN_AXES', '0' if DESIGN_KEEP else '1') != '0'   # ... flat-face families
+ # onto world axes in _regularise (not in keep mode: the turn changes nearly every stack by a hair, and so every corner
+ # the plan without the pass solved)
++DESIGN_PARALLEL = os.environ.get('FLATFACE_DESIGN_PARALLEL', '1') != '0'   # performance prototype: the tier without
++# the pass (v0.5.16's drawing) is drawn by a helper process beside the snapped drawing, not before it
++REFERENCE_LOG = os.environ.get('FLATFACE_DESIGN_REFERENCE_LOG') == '1'   # set in that helper: say what became of
++# each tier, in the facts under '_tier_log'
+ _DEBUG_REJECTED = None          # a list to collect curved faces the kernel's check rejects (diagnostics only)
+ _DEBUG_SPARED = None            # a list to collect the small flat faces spared at a corner (diagnostics only)
+ 
+@@ -4749,6 +4753,11 @@
+     table = _directed(mesh.faces)
+     across = _across(mesh.faces, table)
+     problems = []
++    tier_log = []                                     # (tier, 'skipped' | 'failed' | 'built', why), for REFERENCE_LOG
++    reference_helper = None                           # the tiers without the pass, drawn beside this process
++    if DESIGN_SNAP and DESIGN_KEEP and DESIGN_NEVER_WORSE and DESIGN_PARALLEL:
++        from .design_parallel import ReferenceHelper
++        reference_helper = ReferenceHelper.start(mesh, found, max_deviation)
+     first_snap = None                                 # design-snap: the report of the first tier that ran the pass
+     snap_memo = None                                  # ... and what it wrote, for a later tier with the same surfaces
+     # Each tier is what the one before it built before it could do more: if a tier fails outright, the solid is the
+@@ -4756,16 +4765,19 @@
+     # edges of what lies beyond, the third as it was before surfaces could end on facets.
+     # The first tier is tried with rolling-ball fillets drawn as one face each (rebuild_pipes) where there are any, and
+     # again as before if one of them could not be drawn so.
+-    for label, with_flats, with_curved, with_blends, with_ends, whole, pipes in (
++    for index, (label, with_flats, with_curved, with_blends, with_ends, whole, pipes) in enumerate((
+             ('flat faces, cylinders, cones and blends', True, True, True, True, True, True),
+             ('flat faces, cylinders, cones and blends', True, True, True, True, True, False),
+             ('flat faces, cylinders, cones and blends, cut to what can be drawn exactly', True, True, True, True, False, False),
+             ('flat faces, cylinders, cones and blends, none ending on facets', True, True, True, False, False, False),
+             ('flat faces, cylinders and cones', True, True, False, False, False, False),
+             ('flat faces', True, False, False, False, False, False),
+-            ('triangles only', False, False, False, False, False, False)):
++            ('triangles only', False, False, False, False, False, False))):
+         checkpoint()
+         found_pipes = 0
++        snap_before = (first_snap, snap_memo)        # what a tier given up after its pass ran must give back
++        binary = None                                 # the bytes of the helper's solid, when that is the one kept
++        pending = False                               # the drawing without the pass is the helper's
+         try:
+             if DESIGN_SNAP and DESIGN_KEEP:
+                 # design-snap: each tier names its blends and gathers its patches on the surfaces as recognised, as the
+@@ -4853,9 +4865,9 @@
+                 saved = unsnap_objects()                  # surfaces an earlier tier snapped, as recognised
+                 recognised_ids = {id(surface) for surface in list(found['cylinders']) + list(found['revolved'])}
+ 
+-                def without_pass():
++                def without_pass(source=None):
+                     """The tier's patches (with its pipes) and a fresh state, as the engine without the pass has them."""
+-                    own, count = list(candidates), 0
++                    own, count = list(candidates if source is None else source), 0
+                     if pipes:
+                         own, count = find_pipes(own, mesh, across, recognised_ids)
+                     fresh = _State(mesh, groups)
+@@ -4868,7 +4880,21 @@
+                     reference_planes = _regularise(mesh, groups, snap_axes=False)
+                     whole_candidates, whole_state, found_pipes = without_pass()
+                     if not pipes or found_pipes:
+-                        built_without = draw(reference_planes, whole_candidates, whole_state, found_pipes)
++                        if reference_helper is not None and reference_helper.usable:
++                            built_without, pending = None, True
++
++                            def draw_without_here(planes_=reference_planes, tier_=list(candidates)):
++                                """the tier without the pass, drawn here (as round 5 does first), from the tier's own
++                                patches: `candidates` is the reference plan's list (with its pipes and cut pieces) by the
++                                time this runs."""
++                                saved_values = unsnap_objects()
++                                try:
++                                    again, again_state, again_pipes = without_pass(tier_)
++                                    return draw(planes_, again, again_state, again_pipes)
++                                finally:
++                                    resnap_objects(saved_values)
++                        else:
++                            built_without = draw(reference_planes, whole_candidates, whole_state, found_pipes)
+                         reference_candidates, reference_state, reference_pipes = without_pass()
+                         _plan(mesh, groups, reference_planes, reference_candidates, across, table, reference_state)
+                         reference = (reference_candidates, reference_state, reference_pipes, built_without)
+@@ -4922,6 +4948,10 @@
+                         built = draw(planes, candidates, state, found_pipes)
+                     except Exception as exc:          # the snapped surfaces could not be drawn: the tier as without
+                         why = str(exc) or type(exc).__name__
++                if pending:
++                    built_without = reference_helper.drawing(index)    # waits for it; raises if the tier failed there
++                    if built_without is None:                          # it cannot stand in: drawn here, as before
++                        built_without = reference_helper.here(draw_without_here)
+                 without, with_pass = built_without[1], None if built is None else built[1]
+                 worse = with_pass is None or (
+                     DESIGN_NEVER_WORSE and (with_pass['triangle_faces'], with_pass['edges_stating_a_gap'])
+@@ -4935,6 +4965,8 @@
+                 if worse:
+                     unsnap_objects()                  # the surfaces as the solid has them
+                     solid, drawn = built_without
++                    if pending and reference_helper.kept(index):
++                        binary = reference_helper.payload
+                 else:
+                     solid, drawn = built
+             else:
+@@ -4943,6 +4975,7 @@
+                                                          {id(surface) for surface in list(found['cylinders'])
+                                                           + list(found['revolved'])})
+                     if not found_pipes:
++                        tier_log.append((index, 'skipped', None))
+                         continue                      # nothing to draw so: the tier as before
+                 state = _State(mesh, groups)
+                 state.slanted, state.ends, state.crossing, state.whole = with_blends, with_ends, with_ends, whole
+@@ -4959,6 +4992,9 @@
+             if judged is not None:
+                 kept = [(kind, surface, np.setdiff1d(faces, gained)) for kind, surface, faces in named]
+                 judged['found'] = found_with_blends(found, [piece for piece in kept if len(piece[2])] + strays)
++            if reference_helper is not None:
++                reference_helper.stop()
++            tier_log.append((index, 'built', None))
+             return solid, {**facts, 'rolling_ball_fillets': drawn['rolling_ball_fillets'],
+                            'triangles_named_as_blends': dict(blends), 'stray_triangles_gathered': int(len(gained)),
+                            **({'blend_search_failed': search_failed} if search_failed else {}),
+@@ -4975,11 +5011,23 @@
+                                                                          if item['kind'] == 'plane'),
+                                                'reference_corners': corners_note,
+                                                'compared_without_the_pass': compared}}
+-                              if snapped is not None else {})}
++                              if snapped is not None else {}),
++                           **({'_tier_log': tier_log} if REFERENCE_LOG else {}),
++                           **({'_binary': binary} if binary is not None else {})}
+         except Exception as exc:
++            if pending:
++                # the failure round 5 meets first: its drawing without the pass comes before anything else here;
++                # if that is the one, what this tier's pass set goes back (round 5 never got to it)
++                exc, before_the_pass = reference_helper.first_failure(index, exc, draw_without_here)
++                if before_the_pass:
++                    first_snap, snap_memo = snap_before
+             if pipes and not found_pipes:
++                tier_log.append((index, 'skipped', None))
+                 continue                              # it failed before any rolling-ball fillet came into it: the next tier says why
++            tier_log.append((index, 'failed', str(exc) or type(exc).__name__))
+             problems.append(f'{label}{", rolling-ball fillets as one face" if pipes else ""}: {str(exc) or type(exc).__name__}')
++    if reference_helper is not None:
++        reference_helper.stop()
+     raise LeftAlone('the STL surface could not be built into a solid (' + '; '.join(problems) + ')')
+ 
+ 
+--- a/engine/flatface/rebuild.py
++++ b/engine/flatface/rebuild.py
+@@ -410,7 +410,7 @@
+     from .rebuild_ledger import surface_ledger
+     from .rebuild_overlap import volume_overlap
+     from .rebuild_patches import build_on_mesh, judged_without_thread_stand_ins
+-    from .rebuild_helper import through_binary
++    from .rebuild_helper import from_binary, through_binary
+     from .rebuild_recognise import PLANE_DISTANCE_MM
+     from .rebuild_repair import LeftAlone, carve_whole, repair, splice
+     from .rebuild_sections import build_body, fusion_script, write_dxf
+@@ -535,7 +535,8 @@
+                     named = {}
+                     shape, facts = _measure(data, 'rebuild_on_mesh', lambda: build_on_mesh(mesh, found, limit, named))
+                     # The way a solid built beside the worker comes: so the result is the same in either case.
+-                    built = through_binary(shape), facts, named
++                    payload = facts.pop('_binary', None)      # a solid that came from a helper already as bytes
++                    built = (from_binary(payload) if payload is not None else through_binary(shape)), facts, named
+                 except LeftAlone as exc:
+                     data['stages']['on_mesh'] = {'left_alone': _reason(exc)}
+                 except Exception as exc:
+--- a/engine/flatface/rebuild_helper.py
++++ b/engine/flatface/rebuild_helper.py
+@@ -126,7 +126,8 @@
+         except LeftAlone as exc:
+             status = {'status': 'left_alone', 'reason': str(exc) or type(exc).__name__}
+         else:
+-            (folder / SOLID).write_bytes(to_binary(shape))
++            payload = facts.pop('_binary', None)            # a solid that came from a helper of its own as bytes
++            (folder / SOLID).write_bytes(payload if payload is not None else to_binary(shape))
+             (folder / OUTCOME).write_bytes(pickle.dumps({'facts': facts, 'named': named},
+                                                         protocol=pickle.HIGHEST_PROTOCOL))
+             status = {'status': 'done'}
+--- /dev/null
++++ b/engine/flatface/design_parallel.py
+@@ -0,0 +1,133 @@
++"""The tiers without the design-snap pass, drawn by a helper process beside the snapped drawing (performance
++prototype; see build_on_mesh and FLATFACE_DESIGN_PARALLEL).
++
++The helper is the engine's own STL-surface helper (rebuild_helper.py: task.pkl in, solid.bin, outcome.pkl and done.json
++out) started with FLATFACE_DESIGN_SNAP=0, so it runs v0.5.16's build_on_mesh, and with FLATFACE_DESIGN_REFERENCE_LOG=1,
++so its facts say what became of each tier ('_tier_log'). The solid comes back as the bytes to_binary wrote: those
++bytes are passed on as they are when its solid is kept, as round 5 would have sent its own drawing through the same
++format once.
++"""
++from __future__ import annotations
++
++import os
++import shutil
++import subprocess
++import tempfile
++from pathlib import Path
++
++# the keys build_on_mesh adds to a drawing's facts when it returns: the rest are the drawing's own (draw())
++NOT_DRAWN = ('triangles_named_as_blends', 'stray_triangles_gathered', 'blend_search_failed', 'tier',
++             'earlier_tiers_failed', 'design_snap', '_tier_log')
++
++
++class ReferenceTierFailed(Exception):
++    """The tier could not be drawn without the pass (in the helper): it fails here with the helper's reason."""
++
++
++class ReferenceHelper:
++    def __init__(self, helper, root):
++        self.helper, self.root = helper, root
++        self.usable = True
++        self.outcome = None             # (shape, the drawing's facts, {tier: (what, why)})
++        self.payload = None             # the solid's bytes
++        self.used = None                # the tier whose drawing was handed out
++
++    @classmethod
++    def start(cls, mesh, found, max_deviation):
++        from .rebuild_helper import LOG, Helper, command, environment
++
++        root = Path(tempfile.mkdtemp(prefix='ff-reference-'))
++        folder = root / 'task'
++        Helper._task(folder, mesh, found, max_deviation, None)
++        env = environment()
++        env['FLATFACE_DESIGN_SNAP'] = '0'
++        env['FLATFACE_DESIGN_REFERENCE_LOG'] = '1'
++        env.pop('FLATFACE_DESIGN_SNAP_REPORT', None)
++        log = (folder / LOG).open('wb')
++        # started in this engine's own folder: `python -m` puts the working folder first on the import path, so a
++        # process started from another folder holding a flatface package (the project's own) would import that one
++        engine_root = str(Path(__file__).resolve().parents[1])
++        try:
++            process = subprocess.Popen(command(str(folder)), env=env, stdin=subprocess.DEVNULL, stdout=log,
++                                       stderr=subprocess.STDOUT, cwd=engine_root,
++                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
++        except Exception:
++            log.close()
++            shutil.rmtree(root, ignore_errors=True)
++            raise
++        return cls(Helper(folder, process, log), root)
++
++    def _finish(self):
++        from .rebuild_helper import SOLID
++
++        if self.outcome is not None or not self.usable:
++            return
++        status = self.helper.wait(float('inf'))
++        if status is None or status.get('status') != 'done':
++            self.usable = False
++            self.stop()
++            return
++        shape, facts, _named = self.helper.result()
++        self.payload = (self.helper.folder / SOLID).read_bytes()
++        log = facts.pop('_tier_log', None)
++        if log is None:
++            self.usable = False
++            self.stop()
++            return
++        drawn = {key: value for key, value in facts.items() if key not in NOT_DRAWN}
++        self.outcome = (shape, drawn, {int(i): (what, why) for i, what, why in log})
++        self.stop()
++
++    def drawing(self, tier):
++        """(solid, facts) of `tier` drawn without the pass, as round 5's draw() returns it; None when the helper cannot
++        stand in (it failed as a whole, or did not get to this tier). Raises ReferenceTierFailed when the tier failed
++        there, with its reason."""
++        self._finish()
++        if self.outcome is None:
++            return None
++        shape, drawn, tiers = self.outcome
++        what, why = tiers.get(tier, (None, None))
++        if what == 'built':
++            self.used = tier
++            return shape, dict(drawn)
++        if what == 'failed':
++            raise ReferenceTierFailed(why)
++        return None
++
++    def here(self, draw_here):
++        """the tier drawn without the pass in this process (the helper could not stand in); a failure there is the
++        tier's failure in round 5, which draws it first."""
++        try:
++            return draw_here()
++        except Exception as exc:
++            raise ReferenceTierFailed(str(exc) or type(exc).__name__) from exc
++
++    def first_failure(self, tier, exc, draw_here):
++        """(the exception round 5 meets first in this tier, whether that is its drawing without the pass), for a tier
++        that failed here while its drawing without the pass was left to the helper."""
++        if isinstance(exc, ReferenceTierFailed):
++            return exc, True
++        self._finish()
++        what, why = self.outcome[2].get(tier, (None, None)) if self.outcome is not None else (None, None)
++        if what == 'failed':
++            return ReferenceTierFailed(why), True
++        if what == 'built':
++            return exc, False
++        try:
++            draw_here()
++        except Exception as first:
++            return ReferenceTierFailed(str(first) or type(first).__name__), True
++        return exc, False
++
++    def kept(self, tier):
++        """whether the solid kept for `tier` is the helper's (its bytes are then passed on)."""
++        return self.used == tier and self.payload is not None
++
++    def stop(self):
++        if self.helper is not None:
++            if self.helper.process.poll() is None:
++                self.helper.process.kill()
++            self.helper.process.wait()
++            self.helper._log.close()
++            self.helper = None
++        shutil.rmtree(self.root, ignore_errors=True)

@@ -1,0 +1,14 @@
+[
+ {
+  "name": "my-part",
+  "stl": "C:/path/to/my-part.stl",
+  "v516": "C:/path/to/my-part-v0.5.16.step",
+  "config": {
+   "block_size": 25.0,
+   "block_jobs": 4,
+   "block_worker_gb": 8.0,
+   "block_walls": "consistent",
+   "fit_jobs": 4
+  }
+ }
+]

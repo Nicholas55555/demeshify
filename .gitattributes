@@ -1,0 +1,26 @@
+# Line endings in the repository: LF for text, CRLF only where Windows tools want it.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# Shipped as README_RELEASE.txt and THIRD_PARTY_NOTICES.txt in the Windows ZIP
+docs/RELEASE_README.txt text eol=crlf
+docs/THIRD_PARTY_NOTICES.txt text eol=crlf
+
+# Binary: never converted or diffed as text
+*.pyd binary
+*.dll binary
+*.exe binary
+*.zip binary
+*.gz binary
+*.tar binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.stl binary
+*.3mf binary
+*.ply binary
+*.step binary
+*.stp binary
+*.iges binary
+*.igs binary

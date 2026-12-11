@@ -1,0 +1,4 @@
+# run outputs and copies of the profiled code: made from the test parts, not distributed
+local/
+__pycache__/
+*.pyc

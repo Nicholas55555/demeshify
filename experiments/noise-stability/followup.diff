@@ -1,0 +1,138 @@
+--- a/flatface/rebuild_patches.py
++++ b/flatface/rebuild_patches.py
+@@ -3434,6 +3434,40 @@
+         """The same pieces walked the other way."""
+         return [(item, not along, end, start) for item, along, start, end in reversed(parts)]
+ 
++    def mend_turns(parts, face, seam_edge, round_the_tube):
++        """A ring's outline in the order walked, the seam edge's way up and back down among its pieces: where a piece's
++        curve on the face starts a whole turn away from where the piece before it ends, it is moved by that turn.
++
++        A stretch that lies exactly at the seam's angle (a line up the side of a notch, the seam put at the notch's
++        corner) may go on either side of the seam, and run_parts puts it at the side the turns start from; the walk
++        may reach it at the other. pikatinirail_lang from its 3MF had such a line a turn off, and its ring face then
++        held 72 instead of 159 mm2: valid to the kernel, until a reader of the STEP worked the face out again from its
++        edges and found a different solid. With `round_the_tube` (a torus) the turn round the tube is mended too."""
++        count = len(parts)
++        begin = next((index for index, piece in enumerate(parts) if piece[0].IsSame(seam_edge)), None)
++        if begin is None:
++            return 0
++        previous, mended = None, 0
++        for step in range(count):
++            item, along, _, _ = parts[(begin + step) % count]
++            on_seam = item.IsSame(seam_edge)
++            edge = TopoDS.Edge_s(item.Oriented(TopAbs_FORWARD if along else TopAbs_REVERSED)) if on_seam else item
++            curve = BRep_Tool.CurveOnSurface_s(edge, face, 0.0, 0.0)
++            first, last = BRep_Tool.Range_s(edge)
++            start, end = (curve.Value(first), curve.Value(last)) if along else (curve.Value(last), curve.Value(first))
++            if previous is not None and not on_seam:
++                across, round_tube = previous.X() - start.X(), previous.Y() - start.Y()
++                turns = round(across / TWO_PI)
++                tube_turns = round(round_tube / TWO_PI) if round_the_tube else 0
++                if ((turns or tube_turns) and abs(across - turns * TWO_PI) < 1e-7
++                        and abs(round_tube - tube_turns * TWO_PI) < 1e-7):
++                    shift = gp_Vec2d(turns * TWO_PI, tube_turns * TWO_PI)
++                    builder.UpdateEdge(item, curve.Translated(shift), face, BRep_Tool.Tolerance_s(item))
++                    end = gp_Pnt2d(end.X() + shift.X(), end.Y() + shift.Y())
++                    mended += 1
++            previous = end
++        return mended
++
+     def wire_of(parts):
+         wire = TopoDS_Wire()
+         builder.MakeWire(wire)
+@@ -4344,6 +4378,14 @@
+             low, high = along_at(seam_at[lower]), along_at(seam_at[upper])
+             if high - low <= EXACT_MM:
+                 raise _NoBand('the kernel did not accept its face', [band.number])
++
++            def hold_seam_end(key, off):
++                """A seam that ends a hair from its vertex: the vertex's tolerance covers that now, as an oval's ends do,
++                not only once every curved face is made, or the kernel's check of this face finds the vertex off the
++                seam's curve. Its stated gap is raised to the same at the end anyway."""
++                if off > KERNEL_MM:
++                    builder.UpdateVertex(vertex(key), max(BRep_Tool.Tolerance_s(vertex(key)), 1.1 * off))
++
+             seam = turns_of[lower]
+             if abs(turns_of[upper] - seam) > 1e-12:
+                 # across the surface at a slant: the line between its ends in the surface's own coordinates, and in
+@@ -4389,16 +4431,27 @@
+                 builder.UpdateEdge(seam_edge, drawn(TWO_PI), drawn(0.0), face, max(KERNEL_MM, 1.1 * gap))
+                 stated_edges[id(seam_edge)] = gap
+                 for key in (seam_at[lower], seam_at[upper]):
+-                    stated_at[key] = max(stated_at[key], gap, surface.Value(
+-                        *(float(value) for value in ends_uv[0 if key == seam_at[lower] else 1])).Distance(point(place_of(key))))
++                    off = surface.Value(
++                        *(float(value) for value in ends_uv[0 if key == seam_at[lower] else 1])).Distance(point(place_of(key)))
++                    stated_at[key] = max(stated_at[key], gap, off)
+                     stated_by[key].add(band.number)
++                    hold_seam_end(key, off)
+                 wires = [walked[lower] + [(seam_edge, True, seam_at[lower], seam_at[upper])] + walked[upper]
+                          + [(seam_edge, False, seam_at[upper], seam_at[lower])]]
+             else:
+                 if band.kind in ('torus', 'sphere'):   # the seam goes round the tube
+                     outward = math.cos(seam) * band.first + math.sin(seam) * band.second
+-                    seam_edge = round_edge(seam_at[lower], low, seam_at[upper], high,
+-                                           band.origin + middle * band.axis + major * outward, outward, band.axis, minor)
++                    tube_centre = band.origin + middle * band.axis + major * outward
++                    seam_edge = round_edge(seam_at[lower], low, seam_at[upper], high, tube_centre, outward, band.axis, minor)
++                    for key, at in ((seam_at[lower], low), (seam_at[upper], high)):
++                        # The circle round the tube lies on the surface; a vertex of a stretch on straight edges lies a
++                        # hair off it, by what that stretch states (0.19 um on arm's tori, copy v1).
++                        end = tube_centre + minor * (math.cos(at) * outward + math.sin(at) * band.axis)
++                        off = float(np.linalg.norm(end - place_of(key)))
++                        if off > KERNEL_MM:
++                            stated_at[key] = max(stated_at[key], off)
++                            stated_by[key].add(band.number)
++                            hold_seam_end(key, off)
+                     low = 0.0
+                 else:
+                     seam_edge = BRepBuilderAPI_MakeEdge(vertices[seam_at[lower]], vertices[seam_at[upper]]).Edge()
+@@ -4414,6 +4467,7 @@
+                         stated_by[key].add(band.number)
+                 wires = [walked[lower] + [(seam_edge, True, seam_at[lower], seam_at[upper])] + walked[upper]
+                          + [(seam_edge, False, seam_at[upper], seam_at[lower])]]
++            mend_turns(wires[0], face, seam_edge, band.kind == 'torus')
+         for loop in sorted(band.holes):                    # the holes in this face, each with an outline of its own
+             parts = []
+             for run in (run for run in band.runs if run['loop'] == loop):
+--- a/flatface/rebuild_recognise.py
++++ b/flatface/rebuild_recognise.py
+@@ -197,6 +197,12 @@
+         offset = offset - np.outer(offset @ self.axis, self.axis)
+         return np.linalg.norm(offset, axis=1) - self.radius
+ 
++    def turn_between(self, one, two):
++        """The angle two points make about the axis, in radians: how far the surface bends from one to the other."""
++        first, second = one - self.point, two - self.point
++        first, second = first - (first @ self.axis) * self.axis, second - (second @ self.axis) * self.axis
++        return math.atan2(float(np.linalg.norm(cross3(first, second))), float(first @ second))
++
+ 
+ def _fit_cylinder(mesh, regions, members, axis):
+     vertex_ids = np.unique(np.concatenate([regions[m]['vertices'] for m in members]))
+@@ -324,8 +330,13 @@
+             continue
+         # Any two strips fit some cylinder exactly, so two prove nothing. Before the costly whole-mesh
+         # pass, require (a) a bend big enough to measure and (b) a third neighbouring strip that agrees.
+-        # This is what keeps engraved lettering from being tried wall by wall.
+-        if cylinder.radius * (1 - math.cos(math.radians(creases[(i, j)]))) < 10 * vertex_tol:
++        # This is what keeps engraved lettering from being tried wall by wall. The bend is the one the cylinder
++        # makes between the two strips, where it is less than the crease between their normals: a strip of a few
++        # triangles a degree off its neighbour fits a cylinder that hardly bends between them at all (Left magazine,
++        # copy v1: a 0.02 mm2 strip 0.98 degrees off a wall, R 225 km, 0.0007 degrees between the two; built, a
++        # cylinder of R 1e9 mm that no STEP file holds).
++        bend = min(math.radians(creases[(i, j)]), cylinder.turn_between(regions[i]['center'], regions[j]['center']))
++        if cylinder.radius * (1 - math.cos(bend)) < 10 * vertex_tol:
+             continue
+         local, frontier = {i, j}, list((beside[i] | beside[j]) - {i, j})
+         while frontier:
+@@ -503,7 +514,7 @@
+     for index in order:
+         region = regions[index]
+         normal, offset = region['normal'], float(region['normal'] @ region['center'])
+-        noise = region['noise']
++        noise = region.get('noise', 0.0)          # a region made without one (by a caller) is taken as exact
+         if (noise > FRAGILE_SHARE * tan_limit
+                 or noise * float(np.linalg.norm(region['center'])) > 0.5 * PLANE_DISTANCE_MM):
+             home = noisy_home_of(normal, region)

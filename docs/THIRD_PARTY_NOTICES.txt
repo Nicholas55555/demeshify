@@ -1,0 +1,102 @@
+Demeshify | Third-party notices
+
+licenses/INDEX.txt lists which license text covers which bundled library.
+
+This application makes use of Open CASCADE Technology (OCCT), copyright
+Open CASCADE SAS and its contributors, version 7.9.3. It is distributed
+under GNU LGPL v2.1 with the Open CASCADE exception. The license and exception
+are in licenses/. The corresponding upstream source, the OCP wheel build
+recipe and its OCCT patches and Windows build steps are in licenses/sources/.
+OCCT libraries are dynamically linked and provided as separate DLLs.
+https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V7_9_3
+https://github.com/CadQuery/ocp-build-system/actions/runs/26562365113
+
+CadQuery is Apache-2.0. OCP is Apache-2.0. The OCP wheel contains separate
+OCCT and codec DLLs, including FreeImage 3.18.0. FreeImage is provided
+under FreeImage Public License 1.0. Original FreeImage source and the
+conda-forge packaging recipe with patches are in licenses/sources/.
+https://github.com/CadQuery/cadquery
+https://github.com/CadQuery/OCP
+https://freeimage.sourceforge.io/
+https://github.com/conda-forge/freeimage-feedstock
+
+The OCP wheel's other codec DLLs are libdeflate, FreeType 2.12.1, Imath 3.2,
+OpenEXR 3.4.12, libjpeg-turbo 3.1.4, Little CMS 2.19, LERC, liblzma 5.8.3,
+libpng 1.6.58, libwebp, OpenJPEG 2.5.4, OpenJPH 0.27.3, LibRaw 0.21.5,
+LibTIFF 4.7.1, zlib 1.3.2 and Zstandard 1.5.7. Their license texts are in
+licenses/cadquery-ocp-codecs/. LibRaw is used under the GNU LGPL v2.1 (it is
+also offered under CDDL 1.0) and is a separate DLL; its source is in
+licenses/sources/.
+https://github.com/LibRaw/LibRaw/releases/tag/0.21.5
+
+CPython is under the Python Software Foundation license. Tcl and Tk are
+under their respective BSD-style terms. Their license texts are in
+licenses/. The PyInstaller bootloader uses the license exception described
+in the included PyInstaller COPYING.txt.
+https://www.python.org/downloads/release/python-31213/
+https://github.com/python/cpython-source-deps
+https://pyinstaller.org/en/stable/license.html
+
+The bundled Python includes OpenSSL 3.5.7 (Apache-2.0), libffi 3.4.6,
+Expat 2.7.4, libmpdec 2.5.1, zlib 1.3.2, XZ Utils 5.8.3, HACL* and the other
+code that CPython's documentation lists under "Licenses and Acknowledgements
+for Incorporated Software". Their texts are in licenses/python-runtime/,
+with that part of CPython's documentation as CPython-3.12.13-license.rst.
+https://github.com/astral-sh/python-build-standalone/releases/tag/20260805
+
+CasADi is under LGPL v3 or later and linked through a separate native library.
+Its upstream source archive is in licenses/sources/. CasADi and the other
+wheels' supplied license, attribution and bundled-component notices are in
+licenses/ under their package names. WHEEL_LICENSE_INDEX.txt maps the
+short packaged filenames to their original wheel paths.
+https://github.com/casadi/casadi/releases/tag/3.8.2
+
+CasADi brings the MinGW-w64 runtime with it. libgcc_s_seh-1.dll and
+libstdc++-6.dll are GCC runtime libraries under GPL v3 with the GCC Runtime
+Library Exception 3.1 (both texts are in NumPy's license file in
+licenses/numpy/). libwinpthread-1.dll is MinGW-w64 winpthreads, whose terms
+are in licenses/casadi-mingw-runtime/.
+
+NLopt 2.11.0, which CadQuery loads, is governed as a compiled library by the
+GNU LGPL v2.1 or later; its terms are in licenses/nlopt/. Its source, and the
+source of the Python package that wraps it, are in licenses/sources/.
+https://github.com/stevengj/nlopt/releases/tag/v2.11.0
+https://github.com/DanielBok/nlopt-python
+
+VTK 9.6.2 is under the BSD 3-clause license (licenses/vtk/). Its DLLs include
+third-party code under its own terms, among them HDF5, NetCDF, CGNS, Exodus,
+IOSS, Expat, libxml2, FreeType, libjpeg, libpng, LibTIFF, zlib, LZ4, XZ, fmt,
+Eigen and Viskores, and the OpenXR loader 1.1.45 (Apache-2.0). Their texts
+are in licenses/vtk-third-party/. Eigen is under the Mozilla Public License
+2.0; its source is part of the VTK 9.6.2 source release.
+https://www.vtk.org/files/release/9.6/VTK-9.6.2.tar.gz
+
+matplotlib 3.11.2 compiles in FreeType 2.14.3, HarfBuzz 14.1.0, libraqm
+0.10.5, SheenBidi 3.0.0 (Apache-2.0), Qhull 8.0.2 and Anti-Grain Geometry
+2.4; PyYAML compiles in libyaml 0.2.5. Their texts are in
+licenses/matplotlib-third-party/ and licenses/pyyaml-libyaml/.
+
+Portions of this software are copyright (c) 2022-2026 The FreeType Project
+(www.freetype.org). All rights reserved.
+This software is based in part on the work of the Independent JPEG Group.
+
+Microsoft Visual C++ runtime DLLs are Microsoft software. The app uses
+app-local DLLs and Windows 10/11's operating-system Universal CRT. Consult
+the Microsoft software terms and distributable-code list for redistribution.
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution
+https://learn.microsoft.com/cpp/windows/universal-crt-deployment
+
+The compiled kernels in _internal/flatface/ (_native.cp312-win_amd64.pyd)
+are Demeshify's own code, written in Rust and built with PyO3,
+rust-numpy, ndarray, rayon and the other crates listed in
+licenses/rust/INDEX.txt, with each crate's license texts beside it. The Rust
+standard library is linked in statically under MIT OR Apache-2.0. The crates
+are under MIT and/or Apache-2.0, rust-numpy under BSD-2-Clause; two crates
+used only while building add Unicode-3.0 and the LLVM exception.
+https://www.rust-lang.org/policies/licenses
+https://github.com/PyO3/pyo3
+https://github.com/PyO3/rust-numpy
+
+Demeshify itself is under the MIT License: see LICENSE.txt.
+See DEPENDENCIES.txt for the tested build versions.

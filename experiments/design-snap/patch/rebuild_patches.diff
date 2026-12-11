@@ -1,0 +1,481 @@
+--- a/flatface/rebuild_patches.py
++++ b/flatface/rebuild_patches.py
+@@ -78,7 +78,9 @@
+ """
+ from __future__ import annotations
+ 
++import json
+ import math
++import os
+ from collections import Counter, defaultdict
+ 
+ import numpy as np
+@@ -139,6 +141,14 @@
+ SPINDLE_MIN_RING = 0.9          # ... and only when its ring is at least this share of its tube (a fillet turning a corner a
+                                 # little tighter than its own radius; a fatter one strayed 0.12 mm from Magazine_body's STL)
+ TWO_PI = 2 * math.pi
++DESIGN_SNAP = os.environ.get('FLATFACE_DESIGN_SNAP', '1') != '0'   # design-snap experiment: make design relations exact
++DESIGN_KEEP = os.environ.get('FLATFACE_DESIGN_KEEP', '1') != '0'   # ... drawing junctions as the engine without it does
++DESIGN_GUARDS = DESIGN_SNAP and not DESIGN_KEEP   # ... else (fresh plan): no corner at a shallow crossing or a tangent point
++DESIGN_NEVER_WORSE = os.environ.get('FLATFACE_DESIGN_NEVER_WORSE', '1') != '0'   # keep mode: a tier whose snapped
++# drawing leaves more triangles faceted (or, as many, states more gaps) than without the pass is drawn without it
++DESIGN_AXES = os.environ.get('FLATFACE_DESIGN_AXES', '0' if DESIGN_KEEP else '1') != '0'   # ... flat-face families
++# onto world axes in _regularise (not in keep mode: the turn changes nearly every stack by a hair, and so every corner
++# the plan without the pass solved)
+ _DEBUG_REJECTED = None          # a list to collect curved faces the kernel's check rejects (diagnostics only)
+ _DEBUG_SPARED = None            # a list to collect the small flat faces spared at a corner (diagnostics only)
+ 
+@@ -377,8 +387,9 @@
+ 
+ # ------------------------------------------------------------------ flat regions
+ 
+-def _regularise(mesh, groups):
++def _regularise(mesh, groups, snap_axes=None):
+     """The plane of every flat group, with directions that are parallel or square within rounding made exactly so.
++    (design-snap: with `snap_axes`, default DESIGN_SNAP, a family along a world axis is made exactly that axis.)
+ 
+     Larger faces are trusted first. A face is only turned if that moves none of its own vertices
+     by more than ALIGN_SHIFT_MM. Parallel faces within COPLANAR_MM of one another get one plane.
+@@ -412,6 +423,12 @@
+                 else:
+                     turned = normal - (normal @ first) * first
+                 normal = turned / np.linalg.norm(turned)
++        if (DESIGN_SNAP and DESIGN_AXES) if snap_axes is None else snap_axes:
++            # design-snap: a family that runs along a world axis within the same allowance runs exactly along it; the
++            # faces made parallel or square to it later follow it so
++            axis = int(np.argmax(np.abs(normal)))
++            if math.sqrt(max(2 * (1 - abs(float(normal[axis]))), 0.0)) <= allowed[index]:
++                normal = np.eye(3)[axis] * (1.0 if normal[axis] > 0 else -1.0)
+         principal[kept], normals[index], family[index] = normal, normal, kept
+         kept += 1
+     offsets = np.einsum('ij,ij->i', principal[family], origins)
+@@ -1401,6 +1418,21 @@
+     return abs(height) <= tolerance and abs(float(np.linalg.norm(offset - height * normal)) - radius) <= tolerance
+ 
+ 
++def _onto_locus(locus, spot):
++    """The point of a corner's locus nearest to `spot` (None on a circle's axis)."""
++    kind = locus[0]
++    if kind == 'point':
++        return np.asarray(locus[1], dtype=float)
++    if kind == 'line':
++        offset = spot - locus[1]
++        return locus[1] + (offset @ locus[2]) * locus[2]
++    centre, normal, radius = locus[1:]
++    offset = spot - centre
++    radial = offset - float(offset @ normal) * normal
++    length = float(np.linalg.norm(radial))
++    return None if length < 1e-12 else centre + radius * radial / length
++
++
+ def _meet(one, two, near, tolerance=CORNER_ON_MM):
+     """Where two corner loci meet, nearest to `near`. None where they do not meet, or meet at so shallow an angle that
+     the rounding of either would move the place along the other."""
+@@ -1532,6 +1564,30 @@
+     raise _NoBand('the walls and surfaces beside it cannot all be met exactly')
+ 
+ 
++DESIGN_STACK = os.environ.get('FLATFACE_DESIGN_STACK', '1') != '0'   # (diagnostics: 0 = _fit_stack ignores the snap)
++
++
++def _designed(surface, axis):
++    """Whether the design-snap pass settled this surface, on an axis exactly along `axis` (and so the stack's)."""
++    return (DESIGN_STACK and getattr(surface, 'design', None) is not None and surface.kind == 'cylinder'
++            and abs(abs(float(np.asarray(surface.axis, dtype=float) @ axis)) - 1.0) <= 1e-12)
++
++
++def _designed_cone(surface, axis, base, centre, frame_of_axis):
++    """For a cone the design-snap pass settled on this stack's axis: (height of its apex along `axis` from `base`,
++    radius gained per unit of height along `axis`); else None."""
++    if not DESIGN_STACK or getattr(surface, 'design', None) is None or surface.kind != 'cone':
++        return None
++    lean = float(np.asarray(surface.axis, dtype=float) @ axis)
++    if abs(abs(lean) - 1.0) > 1e-12:
++        return None
++    apex = np.asarray(surface.point, dtype=float) - base
++    first, second = frame_of_axis
++    if float(np.hypot(apex @ first - centre[0], apex @ second - centre[1])) > 1e-9:
++        return None
++    return float(apex @ axis), math.copysign(math.tan(float(surface.numbers[0])), lean)
++
++
+ def _fit_stack(stack, outlines, candidates, mesh, original, flats, users, size, fixed, blends, peek=None, section_only=False,
+                soft=None, whole=False, loci=None, shared_corners=None):
+     """Exact geometry for the cylinders, cones and tori about one axis that share circles.
+@@ -1625,11 +1681,17 @@
+         centre, _ = _fit_circle(flat_of(original[np.unique(mesh.faces[candidates[lead][2]])]))
+     else:
+         centre = np.zeros(2)                               # a cone's point is its apex and a torus's its centre: on the axis
++    if _designed(candidates[lead][1], axis):
++        # design-snap: the surface's axis was made exact, together with what it is related to; a circle fitted to this
++        # patch's vertices alone would differ from it (and from the same surface's other patches) by a micrometre
++        centre = flat_of(np.asarray(candidates[lead][1].point, dtype=float))[0]
+     radii = {}
+     for number in members:
+         if kinds[number] == 'cylinder':
+             away = np.linalg.norm(flat_of(original[np.unique(mesh.faces[candidates[number][2]])]) - centre, axis=1)
+             radii[number] = float(np.median(away))
++            if _designed(candidates[number][1], axis):
++                radii[number] = float(candidates[number][1].radius)
+             if np.abs(away - radii[number]).max() > RIM_FIT_MM:
+                 raise _NoBand('its vertices do not lie on one circle about an axis square to its ends', [number])
+             if abs(blends.get(number, radii[number]) - radii[number]) > RIM_FIT_MM:
+@@ -2007,6 +2069,22 @@
+         if away.max() - away.min() > 2 * RIM_FIT_MM:
+             raise _NoBand('an end is not a circle about the axis', [number])
+         run['radius'] = float(away.mean())
++        if kinds[number] == 'cone':
++            # design-snap: a cone the pass settled says the radius of its circle on a flat face, and the height of its
++            # circle on a settled cylinder of this stack (whose radius that circle has)
++            cone = _designed_cone(candidates[number][1], axis, base, centre, (first, second))
++            if cone is not None:
++                apex, slope = cone
++                if 0 <= run['other'] < count:
++                    run['radius'] = abs(slope * (run['height'] - apex))
++                elif not run['cross']:
++                    radius = next((radii[other] for other in members if kinds[other] == 'cylinder'
++                                   and _designed(candidates[other][1], axis)
++                                   and abs(radii[other] - run['radius']) <= RIM_FIT_MM), None)
++                    if radius is not None and abs(slope) > 1e-9:
++                        height = apex + math.copysign(radius / abs(slope), slope)
++                        if abs(height - run['height']) <= RIM_FIT_MM:
++                            run['radius'], run['height'], run['held'] = radius, height, True
+     rims.sort(key=lambda item: item[1]['height'])
+     circles = []
+     start = 0
+@@ -2207,6 +2285,14 @@
+                 return np.asarray(spot, dtype=float)
+         if loci is None:                                   # as before the solver: where the STL has it
+             return None
++        near = getattr(shared_corners, 'near', 0.0)
++        cached = (shared_corners or {}).get(vertex, (None,))[0]
++        if near and cached is not None and _on_locus(locus, np.asarray(cached, dtype=float), near):
++            # design-snap keep mode: a corner the plan without the pass put here, on this stack's curve as that plan
++            # fitted it. The curve has moved by a hair since (a fit beside it did): the corner keeps its place along it.
++            spot = _onto_locus(locus, np.asarray(cached, dtype=float))
++            if spot is not None:
++                return spot
+         limit = min(RIM_FIT_MM, FEATURE_SHARE * size[vertex])
+         for index in sorted(users.get(vertex, ()), key=lambda index: -flats[index].area):
+             spot = _through_plane(locus, flats[index].normal, flats[index].origin, original[vertex])
+@@ -2253,12 +2339,16 @@
+         mine.setdefault(vertex, locus or ('point', position))
+         turn_of[vertex] = math.atan2(place[1] - centre[1], place[0] - centre[0])
+ 
+-    def crossing(normal, level, radius, near):
+-        """Where a line meets the circle of that radius about the centre, on the side nearest to `near`."""
++    def crossing(normal, level, radius, near, steep=False):
++        """Where a line meets the circle of that radius about the centre, on the side nearest to `near`. With `steep`,
++        None where it crosses at a shallow angle (sine under MIN_MEET): a line as good as tangent to the circle meets
++        it a micrometre either way for a nanometre of size."""
+         away = float(normal @ centre - level)
+         if abs(away) >= radius:
+             return None
+         foot, half, along = centre - away * normal, math.sqrt(radius * radius - away * away), np.array([-normal[1], normal[0]])
++        if steep and half < MIN_MEET * radius:
++            return None
+         return min((foot + half * along, foot - half * along), key=lambda option: np.linalg.norm(option - near))
+ 
+     def nearest(normal, level, radius):
+@@ -2401,7 +2491,14 @@
+             elif corner['wall'] is not None:
+                 place = nearest(*corner['wall'], run['radius'])
+             else:
+-                options = [crossing(normal, level, run['radius'], near)
++                if DESIGN_GUARDS and getattr(candidates[number][1], 'design', None) is not None and any(
++                        abs(abs(float(normal @ centre - level)) - run['radius']) <= TANGENT_SHARE * run['radius']
++                        for normal, level in passing(vertex, run['height'], needed[vertex])):
++                    # design-snap: a flat face touches the snapped circle at this corner. Drawn exactly, the corner is
++                    # a tangent point (or, a nanometre inside, a shallow crossing at one end only), which a CAD program
++                    # cannot heal around; it is drawn on straight edges, as without the pass.
++                    raise _NoBand('a flat face touches its circle at a corner', [number], {'vertex': vertex, 'at': [vertex]})
++                options = [crossing(normal, level, run['radius'], near, steep=DESIGN_GUARDS)
+                            for normal, level in passing(vertex, run['height'], needed[vertex])]
+                 options = [option for option in options if option is not None and np.linalg.norm(option - near) <= RIM_FIT_MM]
+                 place = options[0] if options else near
+@@ -4641,6 +4738,9 @@
+     from .rebuild_blends import name_blends
+     from .volume_exact import shape_metrics
+ 
++    if DESIGN_SNAP:                                   # design-snap: what the pass wrote for an earlier part is forgotten
++        from .design_snap import begin_part
++        begin_part()
+     shells = trimesh.graph.connected_components(mesh.face_adjacency, nodes=np.arange(len(mesh.faces)))
+     for shell in shells:
+         corners = mesh.vertices[mesh.faces[shell]] - mesh.vertices[mesh.faces[shell[0]][0]]
+@@ -4649,6 +4749,8 @@
+     table = _directed(mesh.faces)
+     across = _across(mesh.faces, table)
+     problems = []
++    first_snap = None                                 # design-snap: the report of the first tier that ran the pass
++    snap_memo = None                                  # ... and what it wrote, for a later tier with the same surfaces
+     # Each tier is what the one before it built before it could do more: if a tier fails outright, the solid is the
+     # one the tier after it gives. The second is the solid as it was before surfaces were drawn whole on the straight
+     # edges of what lies beyond, the third as it was before surfaces could end on facets.
+@@ -4665,6 +4767,11 @@
+         checkpoint()
+         found_pipes = 0
+         try:
++            if DESIGN_SNAP and DESIGN_KEEP:
++                # design-snap: each tier names its blends and gathers its patches on the surfaces as recognised, as the
++                # engine without the pass does; an earlier tier's snapped values are given back further down
++                from .design_snap import unsnap_objects
++                unsnap_objects()
+             groups = _face_normals_and_groups(mesh, Options(max_triangles=10**9, max_faces=10**9))[0] if with_flats else []
+             if with_ends:                             # also the flat regions whose outline touches itself at a vertex
+                 groups = groups + _more_flat_groups(mesh, groups, table)
+@@ -4678,60 +4785,173 @@
+             strays = []                               # what cylinders and cones took in of the triangles beside them
+             candidates = _candidates(found, across, named, mesh if with_blends else None, with_blends,
+                                      groups if with_ends else None, max_deviation, strays) if with_curved else []
+-            if pipes:
+-                candidates, found_pipes = find_pipes(candidates, mesh, across,
+-                                                     {id(surface) for surface in list(found['cylinders']) + list(found['revolved'])})
+-                if not found_pipes:
+-                    continue                          # nothing to draw so: the tier as before
+-            state = _State(mesh, groups)
+-            state.slanted, state.ends, state.crossing, state.whole = with_blends, with_ends, with_ends, whole
+-            state.fit_limit = WHOLE_FIT_SHARE * max_deviation
+-            state.recognised = {id(surface) for surface in list(found['cylinders']) + list(found['revolved'])}
+-            repairs = 0
+-            while True:
+-                checkpoint()
+-                flats, bands, owner, points = _plan(mesh, groups, planes, candidates, across, table, state)
++            snapped = None
++            reference = None
++            corners_note = None
++            hold = None
++            compared = None                           # keep mode: the tier drawn without and with the pass, and which is kept
++
++            def draw(planes, candidates, state, found_pipes):
++                """The tier's solid from these planes, patches and decisions: planned and assembled until it is sound,
++                then merged. Returns (solid, facts)."""
++                repairs = 0
++                while True:
++                    checkpoint()
++                    flats, bands, owner, points = _plan(mesh, groups, planes, candidates, across, table, state)
++                    try:
++                        solid, facts, made, corners = _assemble(mesh, flats, bands, owner, points, table, shells)
++                    except _NoBand as exc:            # the kernel rejected the face of one patch, or a gap it states
++                        detail = exc.detail or {}
++                        for number in exc.numbers:
++                            state.give_up(number, str(exc), corners=None if detail.get('vertex') is None
++                                          else [detail['vertex']], loosen=not detail.get('gap'))
++                        continue
++                    try:
++                        shape_metrics(solid)
++                    except ConversionError:
++                        if not _set_aside(solid, made, flats, bands, state):
++                            raise
++                        continue
++                    touching = _interfering(solid, points) if with_flats else []
++                    if not touching:
++                        break
++                    if repairs == SELF_CHECK_ROUNDS:
++                        raise RuntimeError(f'the surface still met itself at {len(touching)} vertices after '
++                                           f'{SELF_CHECK_ROUNDS} local repairs')
++                    repairs += 1
++                    if state.release(flats, bands, owner, touching, 'the surface met itself beside it',
++                                     last=repairs == SELF_CHECK_ROUNDS):
++                        repairs -= 1                  # only corners given back that were drawn for small flat faces
++                drawn_pipes = sum(1 for band in bands if band.kind == 'pipe' and band.number not in state.loose)
++                if pipes and drawn_pipes < found_pipes:
++                    raise RuntimeError(f'{found_pipes - drawn_pipes} of {found_pipes} rolling-ball fillets could not be '
++                                       'drawn as one face; built as before')
++                merged = merge_faces(solid, kept=corners)  # faces left side by side on one plane or one cylinder
+                 try:
+-                    solid, facts, made, corners = _assemble(mesh, flats, bands, owner, points, table, shells)
+-                except _NoBand as exc:                # the kernel rejected the face of one patch, or a gap it states
+-                    detail = exc.detail or {}
+-                    for number in exc.numbers:
+-                        state.give_up(number, str(exc), corners=None if detail.get('vertex') is None else [detail['vertex']],
+-                                      loosen=not detail.get('gap'))
+-                    continue
++                    shape_metrics(merged)
++                    solid = merged
++                except Exception:                     # the unmerged solid is sound; keep it
++                    pass
++                left = Counter()
++                patches = Counter(state.dropped.values())
++                for number, reason in state.dropped.items():
++                    left[reason] += len(candidates[number][2])
++                for reason, given_up in state.cut.values():
++                    patches[reason] += 1
++                    left[reason] += given_up
++                return solid, {**facts, 'rolling_ball_fillets': drawn_pipes,
++                               'curved_patches_left_faceted': dict(patches),
++                               'curved_patches_cut_to_their_clear_strips': len(state.cut),
++                               'curved_triangles_left_faceted': dict(left),
++                               'triangles_given_up_by_flat_faces': state.trimmed, 'self_check_repairs': repairs}
++
++            if DESIGN_SNAP and DESIGN_KEEP and with_curved and candidates:
++                # design-snap: first the tier as the engine draws it without the pass, the solid to fall back on. Then
++                # the plan without the pass once more: its decisions and the corners it solved are those the snapped
++                # surfaces are drawn with.
++                from .design_snap import corner_hold, resnap_objects, unsnap_objects
++                saved = unsnap_objects()                  # surfaces an earlier tier snapped, as recognised
++                recognised_ids = {id(surface) for surface in list(found['cylinders']) + list(found['revolved'])}
++
++                def without_pass():
++                    """The tier's patches (with its pipes) and a fresh state, as the engine without the pass has them."""
++                    own, count = list(candidates), 0
++                    if pipes:
++                        own, count = find_pipes(own, mesh, across, recognised_ids)
++                    fresh = _State(mesh, groups)
++                    fresh.slanted, fresh.ends, fresh.crossing, fresh.whole = with_blends, with_ends, with_ends, whole
++                    fresh.fit_limit = WHOLE_FIT_SHARE * max_deviation
++                    fresh.recognised = set(recognised_ids)
++                    return own, fresh, count
++
++                try:
++                    reference_planes = _regularise(mesh, groups, snap_axes=False)
++                    whole_candidates, whole_state, found_pipes = without_pass()
++                    if not pipes or found_pipes:
++                        built_without = draw(reference_planes, whole_candidates, whole_state, found_pipes)
++                        reference_candidates, reference_state, reference_pipes = without_pass()
++                        _plan(mesh, groups, reference_planes, reference_candidates, across, table, reference_state)
++                        reference = (reference_candidates, reference_state, reference_pipes, built_without)
++                        hold = corner_hold(mesh, groups, reference_candidates, reference_state)
++                finally:                              # a tier the engine cannot draw without the pass fails as it would
++                    resnap_objects(saved)
++            if DESIGN_SNAP and with_curved and candidates and first_snap is None:
++                # design-snap experiment: directions, sizes and positions made exact where the design says so, before
++                # any outline is drawn (see design_snap.py)
++                from .design_snap import snap_engine
++                from .design_snap import memo_of
++                before = (np.array(planes[0], copy=True), np.array(planes[1], copy=True))
+                 try:
+-                    shape_metrics(solid)
+-                except ConversionError:
+-                    if not _set_aside(solid, made, flats, bands, state):
+-                        raise
++                    snapped = snap_engine(mesh, groups, planes, candidates, hold=hold)
++                    snap_memo = memo_of(before, planes, candidates)
++                except Exception as exc:          # the pass is an extra: without it the solid is as before
++                    snapped = {'summary': {'error': str(exc) or type(exc).__name__}, 'changed': [], 'relations': []}
++                where = os.environ.get('FLATFACE_DESIGN_SNAP_REPORT')
++                if where:
++                    with open(where, 'w', encoding='utf-8') as handle:
++                        json.dump(snapped, handle, indent=1, default=float)
++                first_snap = snapped
++            elif DESIGN_SNAP and with_curved and candidates:
++                # a later tier: recognition's surfaces were snapped in place already; the planes and the blends named
++                # for this tier are new. Where they are the same as the first tier's, they take its values; otherwise
++                # they are snapped again the same way
++                from .design_snap import apply_memo, snap_engine
++                try:
++                    if snap_memo is None or not apply_memo(snap_memo, planes, candidates):
++                        snap_engine(mesh, groups, planes, candidates, hold=hold)
++                except Exception:
++                    pass
++            snapped = first_snap
++            if reference is not None:
++                # the drawing without the pass: its patches (its pipes, and the pieces it cut), its final decisions and
++                # its solved corners, on the snapped surfaces; the pipes follow their snapped cylinders
++                from .design_snap import keep_solved, refresh_pipes, unsnap_objects
++                candidates, state, found_pipes, built_without = reference
++                if pipes and not found_pipes:
+                     continue
+-                touching = _interfering(solid, points) if with_flats else []
+-                if not touching:
+-                    break
+-                if repairs == SELF_CHECK_ROUNDS:
+-                    raise RuntimeError(f'the surface still met itself at {len(touching)} vertices after '
+-                                       f'{SELF_CHECK_ROUNDS} local repairs')
+-                repairs += 1
+-                if state.release(flats, bands, owner, touching, 'the surface met itself beside it',
+-                                 last=repairs == SELF_CHECK_ROUNDS):
+-                    repairs -= 1                      # only corners given back that were drawn for small flat faces
+-            drawn_pipes = sum(1 for band in bands if band.kind == 'pipe' and band.number not in state.loose)
+-            if pipes and drawn_pipes < found_pipes:
+-                raise RuntimeError(f'{found_pipes - drawn_pipes} of {found_pipes} rolling-ball fillets could not be drawn '
+-                                   'as one face; built as before')
+-            merged = merge_faces(solid, kept=corners)      # faces left side by side on one plane or one cylinder
+-            try:
+-                shape_metrics(merged)
+-                solid = merged
+-            except Exception:                         # the unmerged solid is sound; keep it
+-                pass
+-            left = Counter()
+-            patches = Counter(state.dropped.values())
+-            for number, reason in state.dropped.items():
+-                left[reason] += len(candidates[number][2])
+-            for reason, given_up in state.cut.values():
+-                patches[reason] += 1
+-                left[reason] += given_up
++                changed = (any(getattr(obj, 'design', None) is not None for _, obj, _ in candidates)
++                           or not (np.array_equal(planes[0], reference_planes[0])
++                                   and np.array_equal(planes[1], reference_planes[1])))
++                built, why = None, None
++                if changed:
++                    refresh_pipes(candidates)
++                    # where two stacks' curves meet moves with them: found again where the pass changed a stack;
++                    # elsewhere where the drawing without the pass found it
++                    state.solved, corners_note = keep_solved(mesh, groups, reference_planes, planes, candidates, state)
++                    try:
++                        built = draw(planes, candidates, state, found_pipes)
++                    except Exception as exc:          # the snapped surfaces could not be drawn: the tier as without
++                        why = str(exc) or type(exc).__name__
++                without, with_pass = built_without[1], None if built is None else built[1]
++                worse = with_pass is None or (
++                    DESIGN_NEVER_WORSE and (with_pass['triangle_faces'], with_pass['edges_stating_a_gap'])
++                    > (without['triangle_faces'], without['edges_stating_a_gap']))
++                compared = {'kept': 'without the pass' if worse else 'with the pass',
++                            'facets': [without['triangle_faces'], None if with_pass is None else with_pass['triangle_faces']],
++                            'gap_edges': [without['edges_stating_a_gap'],
++                                          None if with_pass is None else with_pass['edges_stating_a_gap']],
++                            **({'snapped_failed': why} if why else {}),
++                            **({} if changed else {'nothing_changed': True})}
++                if worse:
++                    unsnap_objects()                  # the surfaces as the solid has them
++                    solid, drawn = built_without
++                else:
++                    solid, drawn = built
++            else:
++                if pipes:
++                    candidates, found_pipes = find_pipes(candidates, mesh, across,
++                                                         {id(surface) for surface in list(found['cylinders'])
++                                                          + list(found['revolved'])})
++                    if not found_pipes:
++                        continue                      # nothing to draw so: the tier as before
++                state = _State(mesh, groups)
++                state.slanted, state.ends, state.crossing, state.whole = with_blends, with_ends, with_ends, whole
++                state.fit_limit = WHOLE_FIT_SHARE * max_deviation
++                state.recognised = {id(surface) for surface in list(found['cylinders']) + list(found['revolved'])}
++                solid, drawn = draw(planes, candidates, state, found_pipes)
++            after = ('rolling_ball_fillets', 'curved_patches_left_faceted', 'curved_patches_cut_to_their_clear_strips',
++                     'curved_triangles_left_faceted', 'triangles_given_up_by_flat_faces', 'self_check_repairs')
++            facts = {key: value for key, value in drawn.items() if key not in after}
+             blends = Counter()
+             for kind, _, faces in named:
+                 blends[kind] += len(faces)
+@@ -4739,14 +4959,23 @@
+             if judged is not None:
+                 kept = [(kind, surface, np.setdiff1d(faces, gained)) for kind, surface, faces in named]
+                 judged['found'] = found_with_blends(found, [piece for piece in kept if len(piece[2])] + strays)
+-            return solid, {**facts, 'rolling_ball_fillets': drawn_pipes,
++            return solid, {**facts, 'rolling_ball_fillets': drawn['rolling_ball_fillets'],
+                            'triangles_named_as_blends': dict(blends), 'stray_triangles_gathered': int(len(gained)),
+                            **({'blend_search_failed': search_failed} if search_failed else {}),
+-                           'curved_patches_left_faceted': dict(patches),
+-                           'curved_patches_cut_to_their_clear_strips': len(state.cut),
+-                           'curved_triangles_left_faceted': dict(left),
+-                           'triangles_given_up_by_flat_faces': state.trimmed, 'self_check_repairs': repairs,
+-                           'tier': label, 'earlier_tiers_failed': problems}
++                           'curved_patches_left_faceted': drawn['curved_patches_left_faceted'],
++                           'curved_patches_cut_to_their_clear_strips': drawn['curved_patches_cut_to_their_clear_strips'],
++                           'curved_triangles_left_faceted': drawn['curved_triangles_left_faceted'],
++                           'triangles_given_up_by_flat_faces': drawn['triangles_given_up_by_flat_faces'],
++                           'self_check_repairs': drawn['self_check_repairs'],
++                           'tier': label, 'earlier_tiers_failed': problems,
++                           **({'design_snap': {**snapped['summary'],
++                                               'curved_surfaces_changed': [item for item in snapped['changed']
++                                                                           if item['kind'] != 'plane'],
++                                               'flat_faces_changed': sum(1 for item in snapped['changed']
++                                                                         if item['kind'] == 'plane'),
++                                               'reference_corners': corners_note,
++                                               'compared_without_the_pass': compared}}
++                              if snapped is not None else {})}
+         except Exception as exc:
+             if pipes and not found_pipes:
+                 continue                              # it failed before any rolling-ball fillet came into it: the next tier says why

@@ -1,0 +1,11 @@
+# Local Python/CAD developer build assets (never ship these in source ZIP)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.build/
+.build-venv/
+build/
+dist/
+release/
+*.spec
+*.log

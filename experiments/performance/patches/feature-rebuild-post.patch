@@ -1,0 +1,135 @@
+--- a/feature-rebuild/post.py
++++ b/feature-rebuild/post.py
+@@ -18,6 +18,21 @@
+ import frlib as fl  # noqa: E402
+ from blendfind import load_surfaces  # noqa: E402
+ from blendfit import face_surface_index  # noqa: E402
++
++
++def _start(cmd):
++    """subprocess.Popen of a step (under harness/jobrun.py when PERF_JOBRUN names it, as _run does)."""
++    jobrun = os.environ.get('PERF_JOBRUN')
++    if jobrun:
++        script = os.path.basename(cmd[2])
++        here = os.environ.get('PERF_POST_DIR', '.')
++        k = 0
++        while os.path.exists(os.path.join(here, 'post.job-%s-%d.json' % (script, k))):
++            k += 1
++        open(os.path.join(here, 'post.job-%s-%d.json' % (script, k)), 'w').close()   # taken
++        cmd = [cmd[0], '-I', jobrun, '--out', os.path.join(here, 'post.job-%s-%d.json' % (script, k)), '--tag', script,
++               '--'] + list(cmd)
++    return subprocess.Popen(cmd)
+ 
+ 
+ def main():
+@@ -46,13 +61,19 @@
+         print('bicubic refit failed: %s; keeping the analytic file' % error)
+         shutil.copyfile(ana, os.path.join(d, 'features.step'))
+     shutil.copyfile(p + '-sharp.step', os.path.join(d, 'sharp.step'))
+-    subprocess.run([py, '-I', os.path.join(HERE, 'handoff.py'), 'blends', p + '-features.json', p + '-steps.json',
++    together = os.environ.get('FEATURE_POST_PARALLEL', '1') != '0'   # the last three steps at once
++    started = []
++    _run_or_start = (lambda cmd, check=False: started.append(_start(cmd))) if together else subprocess.run
++    _run_or_start([py, '-I', os.path.join(HERE, 'handoff.py'), 'blends', p + '-features.json', p + '-steps.json',
+                     p + '-signs.json', p + '-surfaces.json', os.path.join(d, 'sharp.step'), os.path.join(d, 'blends.json')],
+                    check=False)
+-    subprocess.run([py, '-I', os.path.join(HERE, 'handoff.py'), 'faces', os.path.join(d, 'features.step'),
++    _run_or_start([py, '-I', os.path.join(HERE, 'handoff.py'), 'faces', os.path.join(d, 'features.step'),
+                     os.path.join(d, 'faces.json'), 'x', os.path.join(d, 'sharp.step')], check=False)
+-    subprocess.run([py, '-I', os.path.join(HERE, 'checkpart.py'), stl, os.path.join(d, 'features.step'), v516,
++    _run_or_start([py, '-I', os.path.join(HERE, 'checkpart.py'), stl, os.path.join(d, 'features.step'), v516,
+                     '--json', os.path.join(d, 'check.json'), '--where', '12'], check=False)
++
++    for process in started:
++        process.wait()
+ 
+ 
+ if __name__ == '__main__':
+--- a/feature-rebuild/checkpart.py
++++ b/feature-rebuild/checkpart.py
+@@ -10,6 +10,7 @@
+ from __future__ import annotations
+ 
+ import json
++import os
+ import sys
+ import time
+ 
+@@ -41,6 +42,56 @@
+     return pts, d
+ 
+ 
++
++CODE = [__file__.replace('\\', '/'), __file__.replace('\\', '/').rsplit('/', 1)[0] + '/frlib.py']
++
++
++SHOWN = ('worst_vertices', 'worst_result_points')     # the only parts of a row that depend on --where
++
++
++def _cache_path(path, stl):
++    """the cache file of a reference measured against an STL by this code (None: no cache)."""
++    folder = os.environ.get('FEATURE_CHECK_CACHE')
++    if folder == 'off':
++        return None
++    if not folder:
++        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'check-cache')
++    import hashlib
++    key = hashlib.sha256()
++    for p in [path, stl] + CODE:
++        key.update(open(p, 'rb').read())
++    return os.path.join(folder, key.hexdigest() + '.json')
++
++
++def _cached(label, path, stl, shown):
++    """the reference's row as a measurement listing `shown` worst places gives it: the lists of a measurement that
++    listed at least as many, cut to `shown` (they come from one sort, so the shorter list is the longer one's start)."""
++    if label != 'reference':
++        return None
++    where = _cache_path(path, stl)
++    if where is None or not os.path.exists(where):
++        return None
++    kept = json.load(open(where))
++    if kept['shown'] < shown:
++        return None
++    row = kept['row']
++    for key in SHOWN:
++        row[key] = row[key][:shown]
++    return row
++
++
++def _keep(path, stl, row, shown):
++    where = _cache_path(path, stl)
++    if where is None:
++        return
++    if os.path.exists(where) and json.load(open(where))['shown'] >= shown:
++        return
++    os.makedirs(os.path.dirname(where), exist_ok=True)
++    temporary = where + '.%d' % os.getpid()
++    json.dump({'shown': shown, 'row': fl.jsonable(row)}, open(temporary, 'w'), indent=1)
++    os.replace(temporary, where)
++
++
+ def main():
+     args = [a for a in sys.argv[1:]]
+     out_json = None
+@@ -59,6 +110,11 @@
+     report = {'stl': stl, 'stl_vertices': len(vertices), 'stl_triangles': len(triangles)}
+     for label, path in (('result', result), ('reference', reference)):
+         if path is None:
++            continue
++        cached = _cached(label, path, stl, where)
++        if cached is not None:
++            report[label] = cached
++            fl.log('%s: %s (measured before: %s)' % (label, path, _cache_path(path, stl)))
+             continue
+         t0 = time.perf_counter()
+         shape = fl.read_step(path)
+@@ -79,6 +135,8 @@
+         row['sha256'] = fl.sha256(path)
+         row['seconds'] = time.perf_counter() - t0
+         report[label] = row
++        if label == 'reference':
++            _keep(path, stl, row, where)
+         fl.log('%s: %s' % (label, path))
+         fl.log('  valid %s solids %d faces %d (3-edge planar %d) gap edges %d (worst %.2g) volume %.4f kinds %s' % (
+             row['valid'], row['solids'], row['faces'], row['triangles'], row['gap_edges'], row['worst_gap'],
