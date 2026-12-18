@@ -227,10 +227,20 @@ if __name__ == '__main__':
         raise SystemExit(run_worker(filesystem_path(sys.argv[2])))
     if len(sys.argv) >= 2 and sys.argv[1] == '--rebuild':
         # Prototype rebuild from the command line: Demeshify --rebuild part.stl --units mm --output-dir NEW
+        if '--reduce-faces' in sys.argv:          # this process only watches its worker, for up to hours
+            from flatface_watching import import_engine
+
+            import_engine()
         from flatface.rebuild import main as rebuild_main
 
         raise SystemExit(rebuild_main(sys.argv[2:]))
     if getattr(sys, 'frozen', False):
+        if len(sys.argv) >= 3 and sys.argv[1] == '-I':
+            # A stage of Reduce faces further: its bundled scripts start one another as `<python> -I <script>`, and
+            # here <python> is this app (flatface/reduce/stage.py runs only the bundled scripts)
+            from flatface.reduce.stage import main as run_reduce_stage
+
+            raise SystemExit(run_reduce_stage(sys.argv[1:]))
         if len(sys.argv) == 3 and sys.argv[1] == '--_rebuild-case':
             from flatface.rebuild import _worker as rebuild_worker
 

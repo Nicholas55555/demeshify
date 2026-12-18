@@ -84,8 +84,9 @@ def contain_comparison_children():
 
 
 def run_worker(module, arguments, log, *, timeout, memory_bytes, frozen_arguments=None,
-               nested=False, on_start=None):
-    """Run one experiment with a wall-clock timeout and memory watchdog."""
+               nested=False, on_start=None, relaxed=None):
+    """Run one experiment with a wall-clock timeout and memory watchdog. `relaxed()` true lifts the memory watchdog
+    (the opt-in face reduction, whose stages keep to the machine's free memory instead)."""
     executable = sys.executable
     environment = None
     frozen = getattr(sys, 'frozen', False)
@@ -121,7 +122,7 @@ def run_worker(module, arguments, log, *, timeout, memory_bytes, frozen_argument
                     observed_peak = max(measured, observed_peak or 0)
                 if tree is not None:
                     observed_total_peak = max(tree.memory_bytes(), observed_total_peak or 0)
-                    if observed_total_peak > memory_bytes:
+                    if observed_total_peak > memory_bytes and not (relaxed is not None and relaxed()):
                         reason = (f'The worker and its helper exceeded the {memory_bytes // (1024 * 1024)} MiB memory '
                                   'watchdog together.')
                         break
@@ -133,7 +134,7 @@ def run_worker(module, arguments, log, *, timeout, memory_bytes, frozen_argument
                         if observed_total_peak > memory_bytes:
                             reason = f'Comparison exceeded the {memory_bytes // (1024 * 1024)} MiB memory watchdog.'
                             break
-                if observed_peak is not None and observed_peak > memory_bytes:
+                if observed_peak is not None and observed_peak > memory_bytes and not (relaxed is not None and relaxed()):
                     reason = f'Worker exceeded the {memory_bytes // (1024 * 1024)} MiB memory watchdog.'
                     break
                 if monotonic() - started > timeout:

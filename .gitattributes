@@ -24,3 +24,6 @@ docs/THIRD_PARTY_NOTICES.txt text eol=crlf
 *.stp binary
 *.iges binary
 *.igs binary
+
+# The measured face-reduction pipeline, kept byte for byte: a test checks every file against MANIFEST.sha256
+flatface/reduce/code/** -text
