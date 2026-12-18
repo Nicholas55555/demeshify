@@ -23,6 +23,7 @@ from pathlib import Path
 from time import monotonic
 
 import flatface_workspace as workspace
+from flatface_watching import import_engine
 from flatface_files import (FOLDER_SUFFIXES, MESH_FILE_TYPES, MESH_SUFFIXES, filesystem_path, output_snapshot,
                             publish_step, validate_output_paths)
 
@@ -37,7 +38,7 @@ DEFAULT_TRIANGLE_LIMIT = 300_000
 DIRECT_WORKFLOW = 'Direct planar'
 WARM_IDLE_MS = 10 * 60 * 1000             # warm workers and helpers left unused this long are stopped
 REBUILD_WORKFLOW = 'Rebuild (prototype)'
-TITLE = 'Demeshify 0.6.1'
+TITLE = 'Demeshify 0.6.2'
 
 
 def write_json(path, data):
@@ -55,6 +56,7 @@ def show_in_desktop(path):
 
 def start_worker(request_path, log_file):
     """Start a desktop worker for one job, in a process tree of its own. Returns (process, tree)."""
+    import_engine()
     from flatface.process_tree import ProcessTree
 
     executable, environment = sys.executable, dict(os.environ)
@@ -124,6 +126,7 @@ class Job:
     started: float = 0.0
     stage_name: str = ''
     next_report_read: float = 0.0
+    reducing: bool = False                # its worker reached the opt-in reduction: free-memory guards hold, not the limit
     stopped_reason: str | None = None
     cancelled: bool = False
     helper_inbox: str | None = None       # the warm helper this part's worker hands its STL-surface route to
@@ -153,7 +156,7 @@ def start_window(log_path=None, *, on_ready=None):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
-    from flatface_rebuild_panel import REBUILD_TIMEOUT, REBUILD_TRIANGLE_LIMIT, RebuildPanel
+    from flatface_rebuild_panel import REBUILD_TIMEOUT, REBUILD_TRIANGLE_LIMIT, RebuildPanel, reduce_seconds
     from flatface_rebuild_report import REBUILD_STAGE_NAMES, format_rebuild_report
     from flatface_volume_runtime import finalize_desktop_volume, publish_desktop_volume
 
@@ -481,6 +484,7 @@ def start_window(log_path=None, *, on_ready=None):
         if helpers and not analyze:
             try:
                 if state['pool'] is None:
+                    import_engine()                     # this window only watches: no BLAS buffers for every core
                     from flatface.helper_pool import HelperPool
 
                     state['pool'] = HelperPool(slots, threads, root=temporary)
@@ -491,6 +495,7 @@ def start_window(log_path=None, *, on_ready=None):
         if os.environ.get('FLATFACE_WARM_WORKERS', '').strip() != '0':
             try:
                 if state['workers'] is None:
+                    import_engine()
                     from flatface.worker_pool import WorkerPool
 
                     state['workers'] = WorkerPool(slots, root=temporary)
@@ -560,8 +565,13 @@ def start_window(log_path=None, *, on_ready=None):
             refresh_controls()
             return
         save()
-        prepare_warm(len(jobs), analyze)                # usually already running: started when the STLs were chosen
-        run = Run(jobs, folder, analyze, rebuild, current_profile()['parts_at_once'], monotonic(),
+        # Reduce faces further works on one part at a time, and its stages need the computer's memory free: a second
+        # slot's warm worker and helper would hold about 2 GB for nothing.
+        reducing = rebuild and not analyze and bool(options.get('reduce_faces'))
+        if reducing and values['parts_at_once'] > 1:
+            close_warm()
+        prepare_warm(1 if reducing else len(jobs), analyze)      # usually already running: started when the STLs were chosen
+        run = Run(jobs, folder, analyze, rebuild, 1 if reducing else current_profile()['parts_at_once'], monotonic(),
                   helpers=rebuild and not analyze and values['workers'] >= 2)
         state['run'], state['queue'], state['active'] = run, list(jobs), []
         if analyze:
@@ -655,12 +665,9 @@ def start_window(log_path=None, *, on_ready=None):
         elapsed = monotonic() - job.started
         if job.stopped_reason is not None or not job.rebuild:
             return
-        if elapsed > job.options['timeout_seconds']:
-            stop(job, f'The worker exceeded the {job.options["timeout_seconds"]:g} second limit.')
-            return
-        helper = state['pool'].memory_bytes(job.helper_inbox) if job.helper_inbox and state['pool'] else 0
-        if job.tree.memory_bytes() + helper > job.options['memory_mib'] * 1024**2:
-            stop(job, f'The worker and its helper exceeded the {job.options["memory_mib"]:,} MiB memory limit together.')
+        limit = job.options['timeout_seconds'] + reduce_seconds(job.options)
+        if elapsed > limit:
+            stop(job, f'The worker exceeded the {limit:g} second limit.')
             return
         now = monotonic()
         if now >= job.next_report_read:
@@ -672,8 +679,15 @@ def start_window(log_path=None, *, on_ready=None):
                     job.stage_name = REBUILD_STAGE_NAMES.get(stage, stage.replace('_', ' ').capitalize())
                     if checkpoint.get('stage_note'):
                         job.stage_name += f' ({checkpoint["stage_note"]})'
-            except (OSError, ValueError):
+                job.reducing = job.reducing or stage == 'reduce'
+            except (OSError, ValueError, AttributeError):
                 pass
+        if job.reducing:                  # the reduction's stages keep to the machine's free memory themselves
+            return
+        helper = state['pool'].memory_bytes(job.helper_inbox) if job.helper_inbox and state['pool'] else 0
+        if job.tree.memory_bytes() + helper > job.options['memory_mib'] * 1024**2:
+            stop(job, f'The worker and its helper exceeded the {job.options["memory_mib"]:,} MiB memory limit together.')
+            return
 
     def show_status():
         run = state['run']

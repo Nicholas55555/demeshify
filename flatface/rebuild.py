@@ -38,7 +38,7 @@ from pathlib import Path
 from time import monotonic, perf_counter
 
 from flatface_files import filesystem_path, output_snapshot, publish_step, validate_output_paths
-from flatface_rebuild_report import format_rebuild_report
+from flatface_rebuild_report import NORMAL_RESULT, format_rebuild_report
 from flatface_volume_runtime import (
     finalize_desktop_volume,
     peak_working_set,
@@ -48,7 +48,7 @@ from flatface_volume_runtime import (
 from . import ConversionError
 from ._volume_runtime import run_worker
 
-VERSION = '0.6.1'
+VERSION = '0.6.2'
 UNIT_SCALE = {'mm': 1.0, 'in': 25.4, 'cm': 10.0, 'm': 1000.0}
 DEFAULT_OPTIONS = {
     'method': 'rebuild',
@@ -147,6 +147,12 @@ def parser():
                           'face with exact borders. In Fusion these faces are fixed geometry: they cannot be offset, '
                           'and deleting a wall face can leave a wrong body (the report lists those). Big parts can '
                           'need a higher --timeout-seconds. Off by default.')
+    cli.add_argument('--reduce-faces', action='store_true', default=argparse.SUPPRESS,
+                     help='Experimental and slow: after a complete result, run the face-reduction pipeline on it and '
+                          'keep its file when it has at most 90%% of the faces and is nowhere worse against the STL; '
+                          'minutes on small parts, up to about 2.5 hours on large ones. Steps wait for 4.5 GB of free '
+                          'memory (3.5 GB for the light ones) and are skipped without it. STL files in mm only. Off by '
+                          'default; not with --merge-smooth-patches.')
     return cli
 
 
@@ -174,6 +180,10 @@ def _validate_options(options):
             raise ConversionError(f'{key.replace("_", " ").capitalize()} must be a whole number from 0 to 1,000,000,000.')
     if type(options.get('merge_smooth_patches', False)) is not bool:
         raise ConversionError('Merge smooth facet patches must be on or off (true or false).')
+    if type(options.get('reduce_faces', False)) is not bool:
+        raise ConversionError('Reduce faces further must be on or off (true or false).')
+    if options.get('reduce_faces') and options.get('merge_smooth_patches'):
+        raise ConversionError('Choose either Reduce faces further or Merge smooth facet patches, not both.')
     inbox = options.get('helper_inbox')
     if inbox is not None and (type(inbox) is not str or not Path(inbox).is_dir()):
         raise ConversionError('The helper inbox must be an existing folder.')
@@ -474,6 +484,142 @@ def _merge_smooth_patches(data, mesh, outcome, judged_by, limit, target, check):
         stage['error'] = _reason(exc)
     data['stages']['grouping'] = stage
     return outcome
+
+
+def _reduce_note(stage):
+    """The report's line for the opt-in reduction (stages.reduce)."""
+    if stage.get('kept') == 'reduced':
+        engine, faces = stage.get('engine_faces') or 0, stage.get('faces') or 0
+        share = f' ({100 * (faces / engine - 1):+.1f}%)' if engine else ''
+        note = (f'Reduce faces further (experimental): {stage["winner"]} made {faces:,} faces from the engine\'s '
+                f'{engine:,}{share}. It was checked against the STL and the engine\'s result: every STL vertex lies '
+                'within 5 um of it or no farther from it than from the engine\'s solid, and it misses the STL\'s surface '
+                f'nowhere the engine\'s solid does not. The engine\'s result is kept beside it as {NORMAL_RESULT}.')
+        if 'splice' in str(stage.get('winner')):
+            note += (' Known limitation: Fusion may fail to offset faces next to the chamfers the local splice '
+                     'builds.')
+    else:
+        note = f'Reduce faces further (experimental) kept the engine\'s result: {stage.get("why", "no reason given")}.'
+    stops = stage.get('stopped_for_time_or_memory') or {}
+    if stops:
+        note += ' Stopped for time or memory, so they gave no candidate: ' + '; '.join(
+            f'{key} ({why})' for key, why in stops.items()) + '.'
+    return note
+
+
+def _end_warm_helper(inbox):
+    """The part's warm helper (helper_pool.py) has done its part and would hold about 1 GB through a reduction that
+    can take hours, memory its stages need free. It looks for this file every second while it waits; its pool starts
+    a fresh one once the part is over."""
+    if inbox:
+        from .rebuild_helper import SHUTDOWN
+
+        try:
+            (Path(inbox) / SHUTDOWN).touch()
+        except OSError:
+            pass
+
+
+def _referee(source_path, options, solid, threads):
+    """A reduced solid, opened from its file, through the check the engine's own result has to pass: sampled on both
+    surfaces and held to the deviation the user set. Returns (what was measured, why it is refused or None).
+
+    It is sampled on finer triangles than the engine's results (1 um instead of 10): the kernel's triangles of a large
+    fitted face can lie tens of micrometres off the face itself (Hebelhalter: 78 um read, 12 um true). The kernel's
+    self-check is recorded, not held against the file: what it finds are leftover edges of a few micrometres, which CAD
+    programs take (two of the measured files have some and passed every edit tried in Fusion). `threads` is the part of
+    the recognition compare() leaves threads out by; a reduced file may keep them as facets or as plain cylinders."""
+    import numpy as np
+
+    from .rebuild_kernel import compare, deviation_of, distance_summary, self_check
+    from .rebuild_recognise import load_mesh
+
+    limit = float(options['max_deviation_mm'])
+    mesh, _ = load_mesh(source_path, UNIT_SCALE[options['units']])
+    ways = [{'threaded': np.zeros(len(mesh.faces), dtype=bool), 'cylinders': []}]
+    if threads['cylinders']:
+        ways.append(threads)
+    picture = min((compare(mesh, solid, way, 0.01) for way in ways), key=deviation_of)
+    deviation, unmeasured = deviation_of(picture), picture['unmeshed_faces']
+    found = self_check(solid)
+    faults = Counter() if found.IsValid() else Counter(
+        str(fault.GetCheckStatus()).rsplit('_', 1)[-1] for fault in found.Result())
+    measured = {'max_deviation_mm': round(deviation, 4), 'deviation_limit_mm': limit,
+                'surface_distance_mm': distance_summary(picture), 'faces_not_measured': unmeasured,
+                'kernel_self_check': dict(faults) or 'passed'}
+    if unmeasured:
+        return measured, f'{unmeasured} face(s) of the reduced file could not be measured'
+    if deviation > COMPLETE_FACTOR * limit:
+        return measured, f'the reduced file lies up to {deviation:.4f} mm from the STL, over the {limit:g} mm limit'
+    return measured, None
+
+
+def _reduce_faces(data, source_path, options, threads):
+    """Opt-in (--reduce-faces, experimental): the face-reduction pipeline on the accepted result (flatface/reduce).
+    Its file replaces result.step only when the pipeline picks one and it passes the referee; the engine's then stays
+    beside it as NORMAL_RESULT. Anything else keeps the engine's result. Either way stages.reduce says what happened."""
+    from .converter import name_step_product
+    from .reduce import run as reduce
+    from .rebuild_kernel import face_kinds
+    from .volume_exact import shape_metrics
+
+    why = reduce.unsupported(source_path, options.get('units'))
+    if why:
+        stage = {'kept': 'engine', 'why': why}
+        data['stages']['reduce'] = stage
+        data['warnings'].append(_reduce_note(stage))
+        return
+    directory = data['_report_path'].parent
+    _end_warm_helper(options.get('helper_inbox'))
+
+    def note(text):
+        data['stage_note'] = text
+        _json(data['_report_path'], _public_report(data))
+
+    try:
+        stage, payload = _measure(data, 'reduce', lambda: reduce.run(directory, source_path, directory / 'result.step',
+                                                                     note))
+    except Exception as exc:
+        traceback.print_exc()
+        stage, payload = {'kept': 'engine', 'why': f'the phase failed: {_reason(exc)}'}, None
+    if payload is not None:
+        try:
+            note('checking the reduced STEP')
+            payload = name_step_product(payload, source_path.stem)       # as the engine names its own result
+            solid = _read_step(payload)
+            measured, refused = _referee(source_path, options, solid, threads)
+            if refused:
+                stage, payload = dict(stage, kept='engine', why=refused, referee=measured), None
+        except Exception as exc:
+            traceback.print_exc()
+            stage, payload = dict(stage, kept='engine', why=f'its file could not be checked: {_reason(exc)}'), None
+    if payload is not None:
+        try:
+            metrics, kinds = shape_metrics(solid), face_kinds(solid)
+            engine = data['stages']['result']
+            delivered = stage.get('delivered') or {}
+            source_volume = engine['source_volume_mm3']
+            result = {
+                'route': f'reduced: {stage["winner"]}', 'faces': metrics['faces'], 'face_kinds': dict(kinds),
+                'edges': metrics['edges'], 'solids': metrics['solids'], 'shell_genera': metrics['shell_genera'],
+                'volume_mm3': metrics['volume_mm3'], 'source_volume_mm3': source_volume,
+                'volume_change_percent': round(100 * (metrics['volume_mm3'] / source_volume - 1), 4),
+                **measured,
+                'stl_vertex_max_mm': delivered['stl_max'], 'result_to_stl_max_mm': delivered['to_stl_max'],
+                'surface_misses': delivered.get('surface_over'),
+                'step_reopened': True, 'direct_planar_faces': engine.get('direct_planar_faces'),
+            }
+            _write_artifact(data, 'engine-result', directory / NORMAL_RESULT,
+                            lambda temporary: shutil.copyfile(directory / 'result.step', temporary))
+            _write_artifact(data, 'result', directory / 'result.step', lambda temporary: temporary.write_bytes(payload))
+            stage['engine_result'] = engine
+            data['stages']['result'] = result
+        except Exception as exc:
+            traceback.print_exc()
+            stage = dict(stage, kept='engine', why=f'its file could not be taken: {_reason(exc)}')
+    data.pop('stage_note', None)
+    data['stages']['reduce'] = stage
+    data['warnings'].append(_reduce_note(stage))
 
 
 def _build(data, mesh, found, axis, options, source_path, helper=None):
@@ -928,6 +1074,11 @@ def execute_rebuild(directory, options, *, analyze=False):
                     status, step = _build(data, mesh, found, axis, options, source_path, helper)
             finally:
                 _stop_helper(data, helper, 'stopped when the rebuild ended')
+            if status == 'accepted' and options.get('reduce_faces'):
+                threads = {'threaded': found['threaded'],
+                           'cylinders': [cylinder for cylinder in found['cylinders'] if cylinder.thread is not None]}
+                del mesh, found, helper           # the phase runs in processes of its own, for up to hours
+                _reduce_faces(data, source_path, options, threads)
         if _hash(source_path) != data['source']['sha256']:
             raise ConversionError('The source file changed during the rebuild.')
         data['status'], data['accepted_step'] = status, step
@@ -942,6 +1093,33 @@ def execute_rebuild(directory, options, *, analyze=False):
     report = _clean(_public_report(data))
     _json(data['_report_path'], report)
     return report
+
+
+def reduce_seconds(options):
+    """What the opt-in reduction adds to a part's time limit: its own limit and a margin for the writing after it."""
+    if not options.get('reduce_faces'):
+        return 0.0
+    from .reduce.run import PART_SECONDS
+
+    return float(PART_SECONDS + 600)
+
+
+class Reducing:
+    """For a watchdog: whether the part's worker has reached the opt-in reduction (report.json's last_stage), from
+    when on the stages' own free-memory guards hold instead of the part's memory limit. Once true, it stays true."""
+
+    def __init__(self, report_path, every=0.5):
+        self.report_path, self.every = Path(report_path), every
+        self.seen, self._next = False, 0.0
+
+    def __call__(self):
+        if not self.seen and monotonic() >= self._next:
+            self._next = monotonic() + self.every
+            try:
+                self.seen = json.loads(self.report_path.read_text(encoding='utf-8')).get('last_stage') == 'reduce'
+            except (OSError, ValueError, AttributeError):
+                pass
+        return self.seen
 
 
 def _worker(directory):
@@ -1033,8 +1211,9 @@ def main(argv=None):
     try:
         process, stop_reason = run_worker(
             'flatface.rebuild', ('--_worker', directory), directory / 'worker.log',
-            timeout=options['timeout_seconds'], memory_bytes=options['memory_mib'] * 1024**2,
-            frozen_arguments=('--_rebuild-case', directory))
+            timeout=options['timeout_seconds'] + reduce_seconds(options), memory_bytes=options['memory_mib'] * 1024**2,
+            frozen_arguments=('--_rebuild-case', directory),
+            relaxed=Reducing(report_path) if options.get('reduce_faces') else None)
     except OSError as exc:
         process, stop_reason = {}, f'Could not start the worker: {exc}'
     worker_report = None

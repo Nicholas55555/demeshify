@@ -8,7 +8,7 @@ from them, so a hole is one cylindrical face you can select, offset or delete in
 program that opens STEP. Where it cannot prove a true surface, it keeps the mesh's own facets there, and it never
 saves a solid it has not measured against the mesh.
 
-Version 0.6.1, Windows x64. Formerly FlatFace Fusion. MIT licensed.
+Version 0.6.2, Windows x64. Formerly FlatFace Fusion. MIT licensed.
 
 ## How it works
 
@@ -31,8 +31,8 @@ Details, with what each step does and does not do: [docs/REBUILD_PROTOTYPE.md](d
 
 ## Download and run
 
-1. Download `Demeshify-Windows-x64-v0.6.1.zip` from the Releases page.
-2. Extract it to a short folder of its own, such as `Downloads\Demeshify-v0.6.1`, and double-click `Demeshify.exe`.
+1. Download `Demeshify-Windows-x64-v0.6.2.zip` from the Releases page.
+2. Extract it to a short folder of its own, such as `Downloads\Demeshify-v0.6.2`, and double-click `Demeshify.exe`.
    Keep the `_internal` folder beside it. The app runs offline and needs no Python or other installs. The EXE is not
    signed, so Windows may ask before it first runs.
 3. Choose a mesh with **Browse STL…** (several at once if you like), or a folder with **STL Folder…**, choose
@@ -70,11 +70,16 @@ Each run's report records the file's format, its units and how precisely it stat
 - **Merge smooth facet patches (experimental):** off by default. Merges leftover smooth facet patches into single
   faces: about 10% fewer faces on the test parts, but a few of the merged curved faces may not delete cleanly in
   Fusion.
+- **Reduce faces further (experimental, slow):** off by default. After the normal result it tries other ways to rebuild
+  the part, and keeps one only if it is nowhere worse against the mesh and has at most 90% of the faces. On the test
+  parts, 12 of 27 got a reduced file (25,665 → 15,221 faces in all), in minutes to about 2.5 hours per part. See
+  [docs/REDUCE_FACES.md](docs/REDUCE_FACES.md).
 
 Command line, for the same rebuild without the window:
 
 ```
 Demeshify.exe --rebuild part.3mf --units mm --output-dir NEW_FOLDER [--step-output part.step] [--analyze]
+Demeshify.exe --rebuild part.stl --units mm --output-dir NEW_FOLDER --reduce-faces
 python -m flatface.rebuild part.stl --units mm --output-dir NEW_FOLDER      (from source)
 ```
 

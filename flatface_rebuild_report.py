@@ -20,7 +20,10 @@ REBUILD_STAGE_NAMES = {
     'rebuild_on_mesh': "Rebuilding on the STL's own surface",
     'rebuild_splice': 'Splicing the STL surface into the places that did not match',
     'rebuild_write': 'Checking and saving the STEP',
+    'reduce': 'Reducing faces',
 }
+
+NORMAL_RESULT = 'result-normal.step'         # the engine's own file beside a reduced one (Reduce faces further)
 
 _KIND_WORDS = {'planes': ('plane', 'planes'), 'cylinders': ('cylinder', 'cylinders'), 'cones': ('cone', 'cones'),
                'spheres': ('sphere', 'spheres'), 'tori': ('torus', 'tori'), 'threads': ('thread', 'threads')}
@@ -201,6 +204,12 @@ def format_rebuild_report(report):
                     yield f'  {place["kind"]}: {place["volume_mm3"]:g} mm3 around ({centre}), within {extent} mm'
         elif overlay.get('skipped'):
             yield f'Overlay check skipped: {overlay["skipped"]}'
+        engine = stages.get('reduce', {}).get('engine_result') or {}
+        if engine:
+            kinds = ', '.join(f'{count:,} {kind}' for kind, count in
+                              sorted(engine.get('face_kinds', {}).items(), key=lambda item: -item[1]))
+            yield (f'Engine result before the reduction ({engine.get("route", "")}): {engine.get("faces", 0):,} faces '
+                   f'({kinds}), kept as {NORMAL_RESULT}')
         if result.get('direct_planar_faces') is not None:
             yield f'Direct planar would make {result["direct_planar_faces"]:,} faces from this STL.'
     elif recognition.get('direct_planar_faces') is not None:
@@ -249,6 +258,8 @@ def rebuild_summary_lines(report):
         lines.append(f'Deviation limit in mm  {options["max_deviation_mm"]}')
     if options.get('merge_smooth_patches'):
         lines.append('Merge smooth facet patches  on (experimental)')
+    if options.get('reduce_faces'):
+        lines.append('Reduce faces further  on (experimental)')
     if report.get('last_stage'):
         lines.append(f'Last stage  {REBUILD_STAGE_NAMES.get(report["last_stage"], report["last_stage"])}')
     if report.get('accepted_step'):

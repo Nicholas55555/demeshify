@@ -1,7 +1,7 @@
-Demeshify v0.6.1 | Portable Windows x64
+Demeshify v0.6.2 | Portable Windows x64
 
 1. Use Extract All and choose a short, writable folder of its own, such
-   as Downloads\Demeshify-v0.6.1. Double-click Demeshify.exe in it.
+   as Downloads\Demeshify-v0.6.2. Double-click Demeshify.exe in it.
    Keep the adjacent _internal folder next to the EXE.
 2. The app keeps everything it writes in that folder: results in Output,
    one folder per run named by date, time and part; a log per session in
@@ -93,6 +93,54 @@ computer). A batch gets one folder, "<date time> batch of N", with a
 folder per part and summary.csv: one line per part with what became of
 it, its faces, route, deviation and time. Cancel stops what is running
 and the rest of the batch; whatever was already saved stays.
+
+REDUCE FACES FURTHER (EXPERIMENTAL)
+
+A Rebuild option, off by default: "Reduce faces further (experimental,
+slow)", or --reduce-faces on the command line. After a complete
+result it tries more ways to rebuild the part with fewer faces: the
+fillets and rounds rebuilt as true blends on a sharp version of the
+part, the normal result spliced into the places that rebuild misses,
+regions of leftover facets replaced one at a time, engraved lettering
+rebuilt as straight walls. One of these is kept only if every vertex
+of the STL lies within 5 micrometres of it, or at least no farther
+from it than from the normal result; if it misses no part of the
+STL's surface that the normal result covers; and if it has at most
+90% of the normal result's faces. The one with the fewest faces wins.
+Its file must then pass the same final check as a normal result, and
+the normal result is kept in Details as result-normal.step. If none
+qualifies, the normal result stands.
+On the 27 test parts, 12 got a reduced file: 15,221 faces in all
+instead of 25,665 (-40.7%), e.g. left magazine front 1,926 -> 100,
+washer 147 -> 10, Magazine_body 5,032 -> 3,409.
+- Slow: half a minute to 25 minutes on small and medium test parts,
+  40 minutes to 1.5 hours on large ones, and about 2.5 hours with a
+  lot of engraved lettering. A batch then works on one part at a time,
+  and a part may take up to 5 hours longer than its time limit.
+  Cancel stops everything; the cancelled part is not saved.
+- Memory: a step starts only when Windows can still promise 4.5 GB
+  (3.5 GB for the light steps). It waits up to 15 minutes and is then
+  skipped; below 3 GB a running step is stopped. Skipped steps are
+  listed in the report. The app itself holds about 1.6 GB meanwhile,
+  so with about 7 GB free before you start, every step can finish on
+  25 of the 27 test parts. For large parts, close other big programs
+  first.
+- STL files in millimetres only; other files and units get the normal
+  result. Not together with Merge smooth facet patches.
+- Known limitations in Fusion: offsetting faces next to chamfers that
+  the splice built can fail (seen on one test part, left magazine
+  rear), and so can offsetting a single wall of an engraved letter
+  where it meets the next wall at a shallow angle. Offsetting the
+  whole smooth stretch of a letter's walls works.
+- Experimental: check the result in your CAD before relying on it.
+
+NEW IN 0.6.2
+- "Reduce faces further (experimental, slow)", a new Rebuild setting,
+  off by default: fewer faces on 12 of the 27 test parts (25,665 to
+  15,221 in all), for minutes to hours of extra time. See REDUCE FACES
+  FURTHER above.
+- With it off, every result is the same as in 0.6.1: checked on the
+  27 test parts and 28 test meshes.
 
 NEW IN 0.6.1
 - Faster: the 27 test parts convert in 22.6% less time than with

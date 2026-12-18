@@ -1,0 +1,67 @@
+# flatface/reduce/code: the merged pipeline as measured (2026-12-17/18 run1, frozen set PIPE-1218-0801);
+# every file byte-identical to its source. Checked by tests/test_reduce.py.
+68ffb35d422ca6310fafdddd4c70d7434a5b188e7fcc6196250a26b466cea7b8 *bicubic/bicubic_step.py  <- experiments/bicubic/bicubic_step.py
+83bd2cc2df3f28ff0d54535cf038ac1ef5873911bdf4f16138040f907572ea2b *carve-corners/blend_cells.py  <- frozen/PIPE-1218-0801/carve-corners/blend_cells.py
+b758462a5f9d707901959315ac3584c3588d817b7f04f74065d7a4e22350e177 *carve-corners/cell_classifier.py  <- frozen/PIPE-1218-0801/carve-corners/cell_classifier.py
+d8dceeec7458b8ff1b8fbd5f888723ebc3127f0923f59d33811a0049c863813a *carve-corners/corner_joints.py  <- frozen/PIPE-1218-0801/carve-corners/corner_joints.py
+0ad2997a7487d9c742afe4914e7f7b8dc8f8fd11a38ae773dee162f48fa8d623 *carve-corners/corners.py  <- frozen/PIPE-1218-0801/carve-corners/corners.py
+2dc04ec98d5942e0989564f1609f5e6457d1fbafb3dce444bd2b1a404cd043dd *carve-corners/recognise.py  <- frozen/PIPE-1218-0801/carve-corners/recognise.py
+35ce592238d030f7307878b42411426706b96f0f3b8b8cf2817d358776e8c037 *carve-corners/rounds.py  <- frozen/PIPE-1218-0801/carve-corners/rounds.py
+bcef7698bc0988a5aef9fbd787b9dd64c37b4c9873a292872bfa664e10c1d0ac *carve-corners/sheets.py  <- frozen/PIPE-1218-0801/carve-corners/sheets.py
+2ad74b0f7ac6920149f1777841ef56a4e9826fa4e8169e5db0f742d1a95dae90 *carve-corners/zone_fix.py  <- frozen/PIPE-1218-0801/carve-corners/zone_fix.py
+2437dc33ad118582b5aef54312eadbfa117e16d78eb56554214dbe7a9c50fff2 *feature-rebuild/analytic.py  <- FR/analytic.py (fr-modules.sha256)
+4c0b38a5cac0aa2f437f328eb6fe2624755aee12918c8da628dea94a2bc90052 *feature-rebuild/batch.py  <- FR/batch.py (fr-modules.sha256)
+065cc51accd6fa35db6dd000c4b441dd6e7c9d29b979d9aca23de727f576c267 *feature-rebuild/blendfind.py  <- FR/blendfind.py (fr-modules.sha256)
+51a75a98ac8e1519e6f451a010208fde15477bc7d013891131102ed93446bbf6 *feature-rebuild/blendfit.py  <- FR/blendfit.py (fr-modules.sha256)
+8c77a3521100f78f1a4420663e20eb71b464e956e88f4f8c86942d9ee07d2b85 *feature-rebuild/blendfit_par.py  <- FR/blendfit_par.py (fr-modules.sha256)
+4d8d4e34b1d86dc7ee68de3c90ba3255d9c010720432edc922594f3d670ad6b0 *feature-rebuild/blocks.py  <- FR/blocks.py (fr-modules.sha256)
+1a3b81cd0a6c738719c8fb02d87626f8e101d6cace0ce736c816a55cab45c30a *feature-rebuild/blocks2.py  <- FR/blocks2.py (fr-modules.sha256)
+fd051621fb4defb57a1714bb50d5fd26f2a97b5ff87a18792c4cea493de49786 *feature-rebuild/bounded.py  <- FR/bounded.py (fr-modules.sha256)
+2d7f8d884c101751e41e61bd566ed7e3a807fd65fac9aa3bd575b24651662ad2 *feature-rebuild/carve_blends.py  <- FR/carve_blends.py (fr-modules.sha256)
+9810ef101dd57b44ca0ce310752b62ed02c26426d23b673ddf4b9f8cb20357b8 *feature-rebuild/checkpart.py  <- FR/checkpart.py (fr-modules.sha256)
+ff0182c2dddd57d09929a4f3e5b699c1cbf814125755d62ccb45c0bdcfec2711 *feature-rebuild/fastspine.py  <- FR/fastspine.py (fr-modules.sha256)
+5a25288a513a2350e8197695ebdf71a7096e1f0d4488bfc96eb5d3c7476244bb *feature-rebuild/features_auto.py  <- FR/features_auto.py (fr-modules.sha256)
+05e23e7a95a77bc1c4ff22edc1f83bd4b1ce266e567000f2fa4412eee867c33c *feature-rebuild/frlib.py  <- FR/frlib.py (fr-modules.sha256)
+4a8dca977cf94e433c583138ed0502a7f12013483376f95d9c7895ef94731e3e *feature-rebuild/geom.py  <- FR/geom.py (fr-modules.sha256)
+4dc24698e688322c00341a38161717ae98bf8ffccd6b23944f72c055de823951 *feature-rebuild/handoff.py  <- FR/handoff.py (fr-modules.sha256)
+92c13e931aaf81771bd987b18edc0dc7ca6adfaaed6b21f6fe523dd1b22206e1 *feature-rebuild/judge.py  <- FR/judge.py (fr-modules.sha256)
+8eec740fbcb19af533e7e6456828558ec67891665ff14bafb481d050a7ca7a69 *feature-rebuild/pipeline.py  <- FR/pipeline.py (fr-modules.sha256)
+0448199edbf2f40d550771360b7225271960d1bf2cbae7665060dae67746528c *feature-rebuild/post.py  <- FR/post.py (fr-modules.sha256)
+202c1a3353fe029571b48a84d847f2ffd67cffc757e8c7ef514105f0e3df64cd *feature-rebuild/refillet.py  <- FR/refillet.py (fr-modules.sha256)
+9cb8583f7afe9c867735ea428301a05b5adffd41fd84fe1ba0be9a1e19d9b0e1 *feature-rebuild/seam_merge.py  <- FR/seam_merge.py (fr-modules.sha256)
+9d1753ab355a8f6ddfeb23699f6d46441b386965f382387fcd6664798be68d91 *feature-rebuild/seam_splice.py  <- FR/seam_splice.py (fr-modules.sha256)
+213e24a6171868a4822c2082bc4c9679609ecc2da49c2f5290256d32ff3a11f9 *feature-rebuild/second_pass.py  <- FR/second_pass.py (fr-modules.sha256)
+304753dea6cbf56b4a002cabf23eb8e9214892e2b29a899f509708ad2469d90b *feature-rebuild/sharp.py  <- FR/sharp.py (fr-modules.sha256)
+178c693b9fca0bf6b98b642e953da980aad544698cde486262a05f5036d3754d *feature-rebuild/splice_stage.py  <- FR/splice_stage.py (fr-modules.sha256)
+52f3c9d28c403f28d669cdd28cb2f96e307832b0518568fdf8cfa8b71ed5a9db *feature-rebuild/surfaces.py  <- FR/surfaces.py (fr-modules.sha256)
+7255b38a0b1000ca62282f94748e8d723efaa07c1b0db0b77ff20eb90ddb9e17 *feature-rebuild/toanalytic.py  <- FR/toanalytic.py (fr-modules.sha256)
+cd8ed2e19c2fb8d38ff6961299252ea3296b380906b389f61cfdf256cd173776 *patchfit/patchfit.py  <- frozen/PIPE-1218-0801/patchfit/patchfit.py
+5d49315d470348ad5b80852514d8d00e15af0492fd037cd9a7fbfa7a32131d61 *region/borders.py  <- frozen/PIPE-1218-0801/region/borders.py
+efa36157390adeaa4a737c32076de22fee2e83aa603cab151c4cd2b3991e91c1 *region/check_result.py  <- frozen/PIPE-1218-0801/region/check_result.py
+f6ddd8cb383d0c1e314f60d4d146553a1c53c55d69cbba8c3f5d4b48d42634c8 *region/check_surface.py  <- frozen/PIPE-1218-0801/region/check_surface.py
+087bd810f81fa4adf6b87ba703041a580d22a1c7893025e3a46e6c30e66fd559 *region/extrusion/extrusion_kind.py  <- frozen/PIPE-1218-0801/region/extrusion/extrusion_kind.py
+542cc9aa8ed3bcc615bf7c2df14000bb0a47e78f5e06cb42711a08f0fdd66308 *region/extrusion/letters_extrude.py  <- frozen/PIPE-1218-0801/region/extrusion/letters_extrude.py
+7be1dca7181bf3bf7b66ff0d990e59ca809eada167f5bc2c45a430ea0acc68b1 *region/extrusion/letters_inspect.py  <- frozen/PIPE-1218-0801/region/extrusion/letters_inspect.py
+286fd8c49a3957756e7597b60b388cfb969a6e61da34e11b81cf51d21c850a24 *region/extrusion/vendor/brep_index.py  <- frozen/PIPE-1218-0801/region/extrusion/vendor/brep_index.py
+2769423086fac16566b64dfe37f05c4aaded41282b69788910b1599bd432cddf *region/extrusion/vendor/margins.py  <- frozen/PIPE-1218-0801/region/extrusion/vendor/margins.py
+fb91cb4308fadcd1d9a01d91efaeb223f4db4fd0edd18549b3402c16185c0be0 *region/extrusion/vendor/surgery.py  <- frozen/PIPE-1218-0801/region/extrusion/vendor/surgery.py
+71ce999e57a28ab580bd2cc22aa14314bba8a8b7ffbb68655eb50e889aa27c58 *region/faces.py  <- frozen/PIPE-1218-0801/region/faces.py
+5f97bd76439ad1371077c4c517020e176bfb8651ea0b55d2df5123bb1fcac86c *region/geocut.py  <- frozen/PIPE-1218-0801/region/geocut.py
+2715d47e6ba010103e38ba113b8bdc9e8917f71a26ef028037c198e7d7fde1ff *region/multipiece.py  <- frozen/PIPE-1218-0801/region/multipiece.py
+d2a095a55d94c52a27377a4d9e56ec58eb9fff0562977c69032cac000f0cf7fb *region/pipes.py  <- frozen/PIPE-1218-0801/region/pipes.py
+f6c377972f6b075322a9101eab285661061ef733dcddad6fb7ed2cf4f81d3224 *region/region_stage.py  <- frozen/PIPE-1218-0801/region/region_stage.py
+b33280dad79d679e185267c3c08d3d2af28d3f5c72d0193a91e061c6b3de5a51 *region/regionlib.py  <- frozen/PIPE-1218-0801/region/regionlib.py
+9dcd3057f9c10d6fd308916494a5240fd45d2fb3bdab0789f948aeb1c353aa23 *region/rr_loop.py  <- frozen/PIPE-1218-0801/region/rr_loop.py
+72355882b3eedc5da1d8c0109d9f71deca66d49a52fdb59126ff7ff93dcba34e *region/surfaces.py  <- frozen/PIPE-1218-0801/region/surfaces.py
+286fd8c49a3957756e7597b60b388cfb969a6e61da34e11b81cf51d21c850a24 *region/vendor/brep_index.py  <- frozen/PIPE-1218-0801/region/vendor/brep_index.py
+8aa4552120ef5e92005fb14417fc0f203c740a85255e6ccefa77b11058da4380 *region/vendor/curves.py  <- frozen/PIPE-1218-0801/region/vendor/curves.py
+206a0d8503df8da48b4e63325bf480764a0ae2417abd047266fb7d731ec7c544 *region/vendor/fits.py  <- frozen/PIPE-1218-0801/region/vendor/fits.py
+cfd1ea57920ab6b23b58a196968e79fae8c766ae4ab6f73228a7cd382e9e634c *region/vendor/frlib.py  <- frozen/PIPE-1218-0801/region/vendor/frlib.py
+2769423086fac16566b64dfe37f05c4aaded41282b69788910b1599bd432cddf *region/vendor/margins.py  <- frozen/PIPE-1218-0801/region/vendor/margins.py
+b61e784c9c2b9768f6e0c307e05a829336cfad31c7f2325aea0c35858f14e36b *region/vendor/patchfit.py  <- frozen/PIPE-1218-0801/region/vendor/patchfit.py
+fb91cb4308fadcd1d9a01d91efaeb223f4db4fd0edd18549b3402c16185c0be0 *region/vendor/surgery.py  <- frozen/PIPE-1218-0801/region/vendor/surgery.py
+542cc9aa8ed3bcc615bf7c2df14000bb0a47e78f5e06cb42711a08f0fdd66308 *walls/letters_extrude.py  <- frozen/PIPE-1218-0801/walls/letters_extrude.py
+7be1dca7181bf3bf7b66ff0d990e59ca809eada167f5bc2c45a430ea0acc68b1 *walls/letters_inspect.py  <- frozen/PIPE-1218-0801/walls/letters_inspect.py
+286fd8c49a3957756e7597b60b388cfb969a6e61da34e11b81cf51d21c850a24 *walls/vendor/brep_index.py  <- frozen/PIPE-1218-0801/walls/vendor/brep_index.py
+2769423086fac16566b64dfe37f05c4aaded41282b69788910b1599bd432cddf *walls/vendor/margins.py  <- frozen/PIPE-1218-0801/walls/vendor/margins.py
+fb91cb4308fadcd1d9a01d91efaeb223f4db4fd0edd18549b3402c16185c0be0 *walls/vendor/surgery.py  <- frozen/PIPE-1218-0801/walls/vendor/surgery.py

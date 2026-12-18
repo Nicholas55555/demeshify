@@ -2,9 +2,12 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+(\.\d+)?(-preview)?$')]
-    [string]$Version = '0.6.1',
+    [string]$Version = '0.6.2',
     [string]$ReleaseRoot = 'release',
-    [string]$Python = 'python.exe'
+    [string]$Python = 'python.exe',
+    # The build environment; by default .build-venv in this folder, created when missing. A copy of the tree far down
+    # a folder tree can name another one: through a long path, OCP's DLLs pass Windows' 260 characters and do not load.
+    [string]$VenvPath = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -21,7 +24,8 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location -LiteralPath $repo
 try {
     $build = Join-Path $repo '.build'
-    $venv = Join-Path $repo '.build-venv'
+    $venv = if ($VenvPath) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VenvPath) }
+            else { Join-Path $repo '.build-venv' }
     $venvPython = Join-Path $venv 'Scripts\python.exe'
     $lock = Join-Path $repo 'requirements-windows-x64.lock'
     $targetCheck = "import sys,sysconfig; assert sys.version_info[:2] == (3,12) and sysconfig.get_platform() == 'win-amd64', 'Use Windows x64 CPython 3.12.'"
@@ -37,11 +41,31 @@ try {
     # The compiled kernels (Rust, native/): needs a Rust toolchain, https://rustup.rs
     Invoke-Checked $venvPython @('scripts/build_native.py')
     Invoke-Checked $venvPython @('scripts/rust_licenses.py', '--check')
+    # Runs from source leave compiled copies, and a stopped one a memory log, beside Reduce faces further's scripts:
+    # the tests check that folder against its manifest and the package carries it as it is.
+    Get-ChildItem -LiteralPath 'flatface/reduce/code' -Recurse -Force |
+        Where-Object { $_.Name -in '__pycache__', 'check-cache', 'memory-floor.log' } |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     Invoke-Checked $venvPython @('-m', 'unittest', 'discover', '-s', 'tests', '-v')
 
     $site = Join-Path $venv 'Lib\site-packages'
     $dist = Join-Path $build 'dist'
     New-Item -ItemType Directory -Force -Path $build, $dist | Out-Null
+    # Reduce faces further (flatface/reduce): its pipeline's scripts ship as files (code/, run by the app itself as
+    # `Demeshify.exe -I <script>`), so the analysis cannot see what they import; these are those modules.
+    $reduceImports = @(
+        'argparse', 'atexit', 'collections', 'concurrent.futures', 'concurrent.futures.process',
+        'concurrent.futures.thread', 'ctypes', 'ctypes.wintypes', 'hashlib', 'heapq', 'importlib', 'inspect',
+        'itertools', 'numpy', 'pickle', 'runpy', 'scipy', 'scipy.interpolate', 'scipy.optimize', 'scipy.sparse',
+        'scipy.sparse.csgraph', 'scipy.sparse.linalg', 'scipy.spatial', 'shutil', 'struct', 'subprocess',
+        'traceback', 'types', 'vtkmodules.util.numpy_support', 'vtkmodules.vtkCommonCore',
+        'vtkmodules.vtkCommonDataModel', 'vtkmodules.vtkFiltersCore', 'flatface.grouping.merge',
+        'flatface.reduce.run', 'flatface.reduce.stage'
+    )
+    $reduceArgs = @('--add-data', "${repo}/flatface/reduce/code:flatface/reduce/code",
+                    '--add-data', "${repo}/flatface/reduce/driver.py:flatface/reduce",
+                    '--add-data', "${repo}/flatface/reduce/setting.json:flatface/reduce")
+    foreach ($module in $reduceImports) { $reduceArgs += @('--hidden-import', $module) }
     # OCP's Windows loader expects the wheel's DLL directories as siblings of OCP.
     # Keep the original filenames and directories, including VTK's native dependencies.
     # Demeshify does not use Numba's alternate TBB scheduler.
@@ -56,7 +80,8 @@ try {
         '--collect-data', 'cadquery', '--collect-data', 'trimesh',
         '--exclude-module', 'numba.np.ufunc.tbbpool',
         '--add-binary', "${site}/cadquery_ocp.libs/*.dll:cadquery_ocp.libs",
-        '--add-binary', "${site}/vtk.libs/*.dll:vtk.libs",
+        '--add-binary', "${site}/vtk.libs/*.dll:vtk.libs"
+    ) + $reduceArgs + @(
         'flatface_app.py'
     )
     Invoke-Checked $venvPython $freezeArgs
