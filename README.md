@@ -94,7 +94,8 @@ Exit code 0 is complete, 3 partial, 2 refused; `report.json` and `validation.txt
 - **The deviation cuts both ways.** A shape within it of a cylinder becomes a cylinder, and detail shallower than it can
   vanish.
 - **No history.** Faces are editable, but sketches, constraints and features are not recovered. A pure stack of
-  extrusions also gets a DXF of its sections and a Fusion script that redraws them, syntax-checked only.
+  extrusions also gets a DXF of its sections and a Fusion script that redraws them. In releases up to 0.6.2 that script
+  draws parts with rounded inner corners wrong, without an error: use the STEP file there.
 - **Exact meshes only.** Noisy scans, and meshes that are open or wound inconsistently, are not rebuilt.
 - **Large parts are slow:** seconds for simple parts, minutes for complex ones.
 - **The mesh is never changed.** Results go to new files only.

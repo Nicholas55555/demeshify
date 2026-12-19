@@ -493,9 +493,10 @@ What to expect from the prototype
 - When the whole part is a stack of extrusions, Details also gets
   sections.dxf, the recovered sketch as lines, arcs and
   circles, and a Fusion 360 script that redraws the sketches and
-  extrudes them. The script is syntax-checked only. It has not been
-  run in Fusion. If Fusion will not add its folder, create a new
-  script in Fusion and paste the file's contents into it.
+  extrudes them. Fusion drew four test parts from such scripts
+  exactly; compare the body with your STEP all the same. If Fusion
+  will not add its folder, create a new script in Fusion and paste
+  the file's contents into it.
 - Merge smooth facet patches: if the merged solid fails the final
   kernel check, the merge is set aside and the normal result is kept
   (e.g. the test trigger).

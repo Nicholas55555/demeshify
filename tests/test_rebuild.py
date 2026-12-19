@@ -21,7 +21,7 @@ from flatface.rebuild_ledger import surface_ledger
 from flatface.rebuild_overlap import volume_overlap
 from flatface.rebuild_patches import build_on_mesh, judged_without_thread_stand_ins
 from flatface.rebuild_recognise import load_mesh, recognise, screw_motion, unique_planes
-from flatface.rebuild_sections import cap_levels
+from flatface.rebuild_sections import cap_levels, fusion_script
 from flatface.rebuild_threads import find_threads, nearest_metric
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -194,6 +194,50 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual((levels, merged), ([-2.0, 2.0, 2.03], 1))         # 2.0004 joins 2.0; the tilted face is no cap
         levels, merged = cap_levels(found, axis, merge=0.05)
         self.assertEqual((levels, merged), ([-2.0, 2.0], 2))
+
+    def test_the_fusion_script_joins_its_pieces_although_fusion_turns_clockwise_arcs_round(self):
+        """Fusion keeps arcs counter-clockwise: drawn clockwise, an arc's end point is the one it was started from."""
+        from types import SimpleNamespace as Name
+
+        def line(a, b):
+            return {'type': 'line', 'start': np.array(a, float), 'end': np.array(b, float)}
+
+        def arc(x, y, radius, first, last):
+            start, middle, end = (np.array([x + radius * math.cos(t), y + radius * math.sin(t)])
+                                  for t in (first, (first + last) / 2, last))
+            return {'type': 'arc', 'start': start, 'middle': middle, 'end': end, 'center': np.array([x, y], float),
+                    'radius': radius, 'sweep': last - first}
+
+        # an L with a rounded inner corner; starting with that arc also covers the point the outline closes on
+        outline = [arc(20, 20, 10, -math.pi / 2, -math.pi), line((10, 20), (10, 40)), line((10, 40), (0, 40)),
+                   line((0, 40), (0, 0)), line((0, 0), (36, 0)), arc(36, 4, 4, -math.pi / 2, 0),
+                   line((40, 4), (40, 10)), line((40, 10), (20, 10))]
+        slabs = [{'bottom': 0.0, 'top': 6.0, 'loops': [
+            {'entities': outline, 'polygon': np.array([piece['start'] for piece in outline]), 'outer': True}]}]
+        text = fusion_script('arcs', 'arcs.stl', '0', slabs, np.array([0.0, 0.0, 1.0]))
+        drawn = []
+
+        def add(start, end, middle=None):
+            start, end = (p if hasattr(p, 'geometry') else Name(geometry=p) for p in (start, end))  # a given point is kept
+            drawn.append((start, end))
+            if middle is not None:
+                (ax, ay), (bx, by), (cx, cy) = ((p.x, p.y) for p in (start.geometry, middle, end.geometry))
+                if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0:  # clockwise: Fusion names the ends the other way round
+                    start, end = end, start
+            return Name(startSketchPoint=start, endSketchPoint=end)
+
+        sketch = Name(sketchCurves=Name(sketchLines=Name(addByTwoPoints=lambda a, b: add(a, b)),
+                                        sketchArcs=Name(addByThreePoints=lambda a, middle, b: add(a, b, middle))))
+        adsk = Name(core=Name(Point3D=Name(create=lambda x, y, z: Name(x=x, y=y, z=z))))
+        code = {'adsk': adsk, '__name__': 'generated'}
+        exec(compile(text.replace('import adsk.core\nimport adsk.fusion\n', ''), 'generated', 'exec'), code)
+        code['_draw'](sketch, code['SLABS'][0][2][0][2])
+        self.assertEqual(len(drawn), len(outline))
+        for (_, end), (start, _) in zip(drawn, drawn[1:] + drawn[:1]):
+            self.assertIs(end, start)                          # one closed outline: each piece starts where the last ended
+        for (start, end), piece in zip(drawn, outline):
+            np.testing.assert_allclose([start.geometry.x, start.geometry.y, end.geometry.x, end.geometry.y],
+                                       np.concatenate((piece['start'], piece['end'])) / 10, atol=1e-6)
 
     def test_region_growing_and_slicing_do_not_hash_the_mesh_once_per_triangle(self):
         # Indexing one of the mesh's own arrays makes trimesh hash the whole mesh at its next property read.
