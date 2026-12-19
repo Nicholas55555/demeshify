@@ -48,7 +48,7 @@ from flatface_volume_runtime import (
 from . import ConversionError
 from ._volume_runtime import run_worker
 
-VERSION = '0.6.2'
+VERSION = '0.6.3'
 UNIT_SCALE = {'mm': 1.0, 'in': 25.4, 'cm': 10.0, 'm': 1000.0}
 DEFAULT_OPTIONS = {
     'method': 'rebuild',

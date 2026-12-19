@@ -38,7 +38,7 @@ DEFAULT_TRIANGLE_LIMIT = 300_000
 DIRECT_WORKFLOW = 'Direct planar'
 WARM_IDLE_MS = 10 * 60 * 1000             # warm workers and helpers left unused this long are stopped
 REBUILD_WORKFLOW = 'Rebuild (prototype)'
-TITLE = 'Demeshify 0.6.2'
+TITLE = 'Demeshify 0.6.3'
 
 
 def write_json(path, data):

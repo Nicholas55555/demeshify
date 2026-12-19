@@ -38,7 +38,7 @@ In the window, the run's folder holds `<part>.step` and `<part>.report.json` whe
 | `partial.step` | partial | The closest solid that could be built. Not published. Open it knowing the reported deviation |
 | `sections-only.step` | sections alone did not match | The body from cross-sections before any carving, kept in case a later stage is stopped |
 | `sections.dxf` | the result came from sections | One layer per slab: closed polylines with true arcs, and circles |
-| `Rebuild_<name>/Rebuild_<name>.py` | complete, and the part is purely a stack of extrusions | Fusion 360 script that redraws each section as a sketch and extrudes it. Run in Fusion for four test parts, where every body matched its STEP to 0.001 mm³ |
+| `Rebuild_<name>/Rebuild_<name>.py` | complete, and the part is purely a stack of extrusions | Fusion 360 script that redraws each section as a sketch and extrudes it. Run in Fusion for four test parts, where every body matched its STEP to 0.003 mm³ |
 | `constructed-attempt.step` | the result is on the STL surface and carving had produced a body | The closest carved body, for inspection; it did not match |
 | `worker.log` | always | Kernel messages and any traceback, the helper's included |
 
