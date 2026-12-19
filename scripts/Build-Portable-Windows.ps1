@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+(\.\d+)?(-preview)?$')]
-    [string]$Version = '0.6.2',
+    [string]$Version = '0.6.3',
     [string]$ReleaseRoot = 'release',
     [string]$Python = 'python.exe',
     # The build environment; by default .build-venv in this folder, created when missing. A copy of the tree far down

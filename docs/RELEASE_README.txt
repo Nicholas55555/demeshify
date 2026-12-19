@@ -1,7 +1,7 @@
-Demeshify v0.6.2 | Portable Windows x64
+Demeshify v0.6.3 | Portable Windows x64
 
 1. Use Extract All and choose a short, writable folder of its own, such
-   as Downloads\Demeshify-v0.6.2. Double-click Demeshify.exe in it.
+   as Downloads\Demeshify-v0.6.3. Double-click Demeshify.exe in it.
    Keep the adjacent _internal folder next to the EXE.
 2. The app keeps everything it writes in that folder: results in Output,
    one folder per run named by date, time and part; a log per session in
@@ -133,6 +133,17 @@ washer 147 -> 10, Magazine_body 5,032 -> 3,409.
   where it meets the next wall at a shallow angle. Offsetting the
   whole smooth stretch of a letter's walls works.
 - Experimental: check the result in your CAD before relying on it.
+
+NEW IN 0.6.3
+- Fixed: the Fusion 360 script that a part made only of extrusions
+  gets drew the part wrong when one of its outlines has a rounded
+  inner corner. Fusion showed no error; the body was simply too big,
+  by 5 to 13% on the four test parts that get such a script. With the
+  fix all four match their STEP file in Fusion.
+- If you used a script made by an earlier version, build the part
+  again with this one, or use its STEP file. STEP files were never
+  affected.
+- Nothing else changed: the engine gives the same results as 0.6.2.
 
 NEW IN 0.6.2
 - "Reduce faces further (experimental, slow)", a new Rebuild setting,
