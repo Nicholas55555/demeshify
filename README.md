@@ -8,7 +8,11 @@ from them, so a hole is one cylindrical face you can select, offset or delete in
 program that opens STEP. Where it cannot prove a true surface, it keeps the mesh's own facets there, and it never
 saves a solid it has not measured against the mesh.
 
-Version 0.6.3, Windows x64. Formerly FlatFace Fusion. MIT licensed.
+Version 0.6.3, Windows x64 ([download](https://github.com/Nicholas55555/demeshify/releases/latest)). Formerly FlatFace
+Fusion. MIT licensed.
+
+On 27 real test parts, 220,212 triangles become 25,665 faces, and 15,221 with the slow option *Reduce faces further*:
+[results for every part](#results-on-the-test-parts).
 
 ## How it works
 
@@ -31,7 +35,8 @@ Details, with what each step does and does not do: [docs/REBUILD_PROTOTYPE.md](d
 
 ## Download and run
 
-1. Download `Demeshify-Windows-x64-v0.6.3.zip` from the Releases page.
+1. Download `Demeshify-Windows-x64-v0.6.3.zip` from the
+   [latest release](https://github.com/Nicholas55555/demeshify/releases/latest).
 2. Extract it to a short folder of its own, such as `Downloads\Demeshify-v0.6.3`, and double-click `Demeshify.exe`.
    Keep the `_internal` folder beside it. The app runs offline and needs no Python or other installs. The EXE is not
    signed, so Windows may ask before it first runs.
@@ -85,6 +90,48 @@ python -m flatface.rebuild part.stl --units mm --output-dir NEW_FOLDER      (fro
 
 Exit code 0 is complete, 3 partial, 2 refused; `report.json` and `validation.txt` in the output folder say why.
 
+## Results on the test parts
+
+27 real parts, from a flat tray extension to magazine bodies with engraved lettering. "Faces" is the normal result with
+the default settings. "Faces, reduced" is the result of *Reduce faces further* where it found a better one; a dash means
+that the normal result stays, and the total counts it.
+
+| Part | Triangles in the STL | Faces | Faces, reduced |
+|---|---:|---:|---:|
+| Magazine body | 21,068 | 5,032 | 3,409 |
+| Magazine body 200mm 1 | 18,596 | 4,865 | 3,298 |
+| Slide block | 9,788 | 3,012 | 1,787 |
+| Trigger | 4,596 | 2,350 | – |
+| Right magazine front | 7,360 | 1,993 | 108 |
+| Left magazine front | 7,576 | 1,926 | 100 |
+| Right magazine | 13,998 | 1,618 | 408 |
+| Left magazine | 15,204 | 1,433 | – |
+| Hebelhalter | 2,572 | 717 | 39 |
+| Right magazine rear | 10,782 | 614 | – |
+| Left magazine rear | 11,956 | 385 | 336 |
+| Magazine body 200mm 2 | 4,162 | 274 | 229 |
+| Hebel | 792 | 220 | 37 |
+| Picatinny Rail v1 | 4,464 | 178 | – |
+| i6-30x30l | 2,410 | 155 | – |
+| Washer | 7,192 | 147 | 10 |
+| Picatinny Rail rear | 2,972 | 120 | – |
+| Arm | 52,876 | 95 | – |
+| Pikatinirail lang | 912 | 88 | 72 |
+| Load mechanism | 2,732 | 82 | – |
+| Buckle | 4,902 | 75 | – |
+| i6-30x30n | 1,246 | 75 | – |
+| Picatinny Rail front | 1,838 | 66 | – |
+| Pikatinirail | 982 | 60 | – |
+| HP OfficeJet 9020 Tray Extension v1 | 262 | 37 | – |
+| Compressed slider | 8,020 | 24 | – |
+| Magazine lock | 954 | 24 | – |
+| **All 27 parts** | **220,212** | **25,665** | **15,221** |
+
+- Every result is a valid solid within 0.1 mm of its mesh, and all of them opened in Autodesk Fusion as solid bodies.
+- The normal results took 12 minutes for all 27 parts together on one desktop PC.
+- What stays as facets is mostly fillets that run into each other and engraved lettering: the parts at the top of the
+  table.
+
 ## Limits
 
 - **It is a prototype.** How much of a part becomes true surface varies. Free-form fillets, the blends where fillets
@@ -94,8 +141,9 @@ Exit code 0 is complete, 3 partial, 2 refused; `report.json` and `validation.txt
 - **The deviation cuts both ways.** A shape within it of a cylinder becomes a cylinder, and detail shallower than it can
   vanish.
 - **No history.** Faces are editable, but sketches, constraints and features are not recovered. A pure stack of
-  extrusions also gets a DXF of its sections and a Fusion script that redraws them. In releases up to 0.6.2 that script
-  draws parts with rounded inner corners wrong, without an error: use the STEP file there.
+  extrusions also gets a DXF of its sections and a Fusion script that redraws them, tried in Fusion on four test parts.
+  In releases up to 0.6.2 that script draws parts with rounded inner corners wrong, without an error: use the STEP file
+  there.
 - **Exact meshes only.** Noisy scans, and meshes that are open or wound inconsistently, are not rebuilt.
 - **Large parts are slow:** seconds for simple parts, minutes for complex ones.
 - **The mesh is never changed.** Results go to new files only.
@@ -103,6 +151,12 @@ Exit code 0 is complete, 3 partial, 2 refused; `report.json` and `validation.txt
 ## Works with Autodesk Fusion
 
 Open or insert the STEP in Fusion (or SolidCraft, or any CAD program that reads STEP) and edit it as a base solid.
+
+Most edits work, not all. On the test parts, counting only faces the rebuild had made whole, moving a flat face by
+0.1 mm worked in 421 of 506 tries, resizing a cylinder by 0.05 mm in 262 of 404, and deleting a small curved face in 106
+of 125. Most refusals come where fillets run into each other: Fusion then reports that an existing fillet or chamfer
+could not be deleted or created again.
+
 `FusionScripts/FlatFaceMerge` is a separate Fusion script that merges coplanar faces of a body already converted in
 Fusion, in a new design. Demeshify is not affiliated with Autodesk; Autodesk Fusion is a trademark of Autodesk, Inc.
 
