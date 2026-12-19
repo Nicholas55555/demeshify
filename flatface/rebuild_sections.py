@@ -356,9 +356,11 @@ Written by Demeshify {version} (prototype rebuild) from {source}. Units below ar
 Run from Fusion: Utilities > Scripts and Add-Ins > Scripts > + > choose this file's folder > Run.
 Creates {slab_count} sketch(es) and {slab_count} extrude(s) in the active design.
 
-This script was generated and syntax-checked only. It has not been run in Fusion.
+This script was generated and syntax-checked. It has not been run in Fusion itself, but scripts like it drew four test
+parts there exactly. Compare its body with the STEP file before you rely on it.
 The part is drawn with its extrusion direction along Z. {placement}
 """
+import math
 import traceback
 
 import adsk.core
@@ -386,9 +388,13 @@ def _draw(sketch, pieces):
             curve = curves.sketchLines.addByTwoPoints(start, end)
         else:
             curve = curves.sketchArcs.addByThreePoints(start, point(piece[3] * CM, piece[4] * CM, 0), end)
+        # Fusion keeps every arc counter-clockwise, so one drawn clockwise has its start and end swapped. The end
+        # is therefore the point lying where this piece ends, whatever Fusion calls it.
+        ends = sorted((curve.startSketchPoint, curve.endSketchPoint), key=lambda found: math.hypot(
+            found.geometry.x - piece[-2] * CM, found.geometry.y - piece[-1] * CM))
         if first is None:
-            first = curve.startSketchPoint
-        previous = curve.endSketchPoint
+            first = ends[1]
+        previous = ends[0]
 
 
 def _is_material(profile, loops):

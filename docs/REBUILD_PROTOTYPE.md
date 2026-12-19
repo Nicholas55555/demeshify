@@ -38,7 +38,7 @@ In the window, the run's folder holds `<part>.step` and `<part>.report.json` whe
 | `partial.step` | partial | The closest solid that could be built. Not published. Open it knowing the reported deviation |
 | `sections-only.step` | sections alone did not match | The body from cross-sections before any carving, kept in case a later stage is stopped |
 | `sections.dxf` | the result came from sections | One layer per slab: closed polylines with true arcs, and circles |
-| `Rebuild_<name>/Rebuild_<name>.py` | complete, and the part is purely a stack of extrusions | Fusion 360 script that redraws each section as a sketch and extrudes it. **Syntax-checked only; never run in Fusion** |
+| `Rebuild_<name>/Rebuild_<name>.py` | complete, and the part is purely a stack of extrusions | Fusion 360 script that redraws each section as a sketch and extrudes it. Run in Fusion for four test parts, where every body matched its STEP to 0.001 mm³ |
 | `constructed-attempt.step` | the result is on the STL surface and carving had produced a body | The closest carved body, for inspection; it did not match |
 | `worker.log` | always | Kernel messages and any traceback, the helper's included |
 
@@ -966,7 +966,7 @@ The pattern the open tools share is a per-region fallback to facets: recognised 
 ## Not verified
 
 - No rebuilt STEP has been opened in Fusion 360 or SolidCraft as part of this work. In particular, how Fusion shows, selects and edits the thin faces that close a surface on facets, the circles drawn in pieces beside them, a flat face whose holes touch at one point, the splines in which two cylinders cross, a cylinder with a hole in its side and the edges that state a gap where a surface is drawn whole is not known. SolidCraft opened a v0.5.5-preview part and listed 65 edges as repaired; this version has no such edge between flat faces, but every edge that states a gap is one it will list.
-- The generated Fusion script has never been run in Fusion.
+- The generated Fusion script was run in Fusion for four test parts only. For any other part it is only syntax-checked.
 - The packaged build was tested on the build machine only, not in a clean offline Windows Sandbox.
 - The thread sample plate (396,098 triangles) has not been run since v0.5.0-preview.
 
